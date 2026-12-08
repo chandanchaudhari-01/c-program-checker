@@ -10,7 +10,7 @@ The app includes Clang compiled to WebAssembly. Compilation and program executio
 
 - Responsive dark editor and console inspired by desktop C IDEs.
 - Starter code, sample programs, copy/reset, keyboard shortcut (Ctrl/⌘ + Enter), and line/character counts.
-- Image OCR with Tesseract.js and PDF page rendering with PDF.js. Recognition is local in the browser; extracted code stays editable and is never run automatically.
+- Image OCR with local Tesseract.js processing: images are enlarged and cleaned before recognition, and low-confidence pages get a second recognition pass. Recognized code stays editable and is never run automatically. OCR can still confuse similar characters, so review it before compiling.
 - Compiler diagnostic display with beginner-friendly rule explanations. Raw compiler output remains visible.
 - Optional institution-controlled backend with input size limits, request rate limiting, origin allowlist, timeouts, security headers, and isolated Piston execution.
 - GitHub Pages deployment through Actions; no frontend secret is needed.
@@ -58,7 +58,9 @@ When a secure backend URL is configured, backend mode takes priority and sends t
 
 ## OCR notes
 
-The app recognizes English text in up to eight PDF pages and supports images up to 12 MB. OCR can confuse punctuation and indentation, especially in handwriting. Always review and edit recognized code before compiling. Scanned PDFs are rendered as images locally; no OCR service key is required.
+The app recognizes English text in up to eight PDF pages and supports images up to 12 MB. It enlarges and cleans images, retries low-confidence pages, and reports a confidence estimate. Clear, straight-on images of printed code work best; handwriting, blur, perspective, and low contrast can still cause mistakes. Always review and edit recognized code before compiling. Scanned PDFs are rendered as images locally; no OCR service key is required.
+
+Program input is sent to `scanf` as standard input. It is displayed in a separate “Input sent to scanf” area so it is not mixed into the program's actual output. The console shows the program's output text without adding compiler bookkeeping. The **Download JPG** control saves a Dev-C++-style console image with the input, output, exit code, and run time clearly labeled. It is a visual export from this browser compiler, not a screenshot of the Dev-C++ application.
 
 ## Development checks
 
