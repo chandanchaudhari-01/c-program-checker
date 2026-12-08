@@ -15,5 +15,13 @@ const answer=new TextEncoder().encode('21\n');
 const result=await toolchain.lock(()=>toolchain.execute(built.result,{stdin:()=>{if(!sent){sent=true;return answer;}throw new Error('CLAB_INPUT_NEEDED');},stdout:chunk=>output+=chunk,stderr:chunk=>output+=chunk}));
 assert.equal(result.exitCode,0);
 assert.equal(output,'Enter a number: twice=42\n');
+
+const cppSource='#include <iostream>\nint main(){int n;std::cout<<"Enter a number: ";if(!(std::cin>>n))return 1;std::cout<<"twice="<<n*2<<"\\n";return 0;}\n';
+const cppBuilt=await toolchain.lock(()=>toolchain.captureCompilerOutput(()=>toolchain.runtime.compileArtifact(cppSource,{language:'CPP',fileName:'main.cpp',compileArgs:[...CLANG_DRIVER_DEFAULT_ARGS,'-std=gnu++20','-Wall','-Wextra']})));
+assert.equal(cppBuilt.error,null,cppBuilt.error?.message);
+output='';
+const cppResult=await toolchain.lock(()=>toolchain.execute(cppBuilt.result,{stdin:()=>new TextEncoder().encode('21\n'),stdout:chunk=>output+=chunk,stderr:chunk=>output+=chunk}));
+assert.equal(cppResult.exitCode,0);
+assert.equal(output,'Enter a number: twice=42\n');
 await toolchain.dispose();
-console.log('Inline console input smoke check passed: prompt flushes before input and scanf resumes.');
+console.log('Inline console checks passed for C input and C++ compilation/execution.');

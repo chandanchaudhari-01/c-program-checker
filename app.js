@@ -7,19 +7,18 @@ function getWasmWorker() {
   if (wasmWorker) return wasmWorker;
   wasmWorker = new Worker(new URL('./compiler-worker.js', import.meta.url), {type:'module'});
   wasmWorker.onmessage = ({data}) => {
-    const pending = wasmPending.get(data.id);
-    if (!pending) return;
-    if (data.type === 'progress') {
-      document.querySelector('#mode-label').textContent = `Loading compiler ${Math.round(data.progress * 100)}%`;
-      if (data.progress >= 1) {
-        clearTimeout(pending.timer);
-        pending.timer = setTimeout(() => failWasmRun(data.id, 'The program exceeded the 12 second run limit.'), 12000);
-      }
+    if(data.type==='progress'){
+      document.querySelector('#mode-label').textContent=`Preparing ${data.language==='python'?'Python':'C/C++'} ${Math.round(data.progress*100)}%`;
+      const pending=wasmPending.get(data.id);
+      if(pending&&data.progress>=1){clearTimeout(pending.timer);pending.timer=setTimeout(()=>failWasmRun(data.id,'The program exceeded the 12 second run limit.'),12000);}
       return;
     }
+    if(data.type==='ready'){wasmReady=true;document.querySelector('#mode-label').textContent='Browser WASM ready';return;}
+    const pending = wasmPending.get(data.id);
+    if (!pending) return;
     wasmReady = wasmReady || data.ready || data.ok;
     clearTimeout(pending.timer); wasmPending.delete(data.id);
-    document.querySelector('#mode-label').textContent = 'Browser WASM';
+    document.querySelector('#mode-label').textContent = data.language==='python'?'Python WASM':'Browser WASM';
     if (!data.ok) {
       const diagnosticText = (data.errors || []).join('\n') || data.error || 'Compilation failed.';
       const match = diagnosticText.match(/main\.c:(\d+):(\d+):\s*(?:fatal )?error:\s*([^\n]+)/i);
@@ -39,12 +38,12 @@ function failWasmRun(id, message) {
   document.querySelector('#mode-label').textContent='Browser WASM';
   pending.resolve({ok:false,error:message,diagnostic:message});
 }
-function runInBrowserWasm(source, stdin, endOfInput = false) {
+function runInBrowserWasm(source, stdin, endOfInput = false, language = 'c') {
   const id=++wasmSequence;
   return new Promise(resolve=>{
     const pending={resolve,timer:setTimeout(()=>failWasmRun(id,'The compiler took too long to load. Check your connection and try again.'),wasmReady?12000:120000)};
     wasmPending.set(id,pending);
-    try { getWasmWorker().postMessage({type:'run',id,source,stdin,endOfInput}); }
+    try { getWasmWorker().postMessage({type:'run',id,source,stdin,endOfInput,language}); }
     catch(error) { failWasmRun(id,error.message || 'Could not start the compiler worker.'); }
   });
 }
@@ -75,17 +74,44 @@ int main(void) {
     return 0;
 }`
 };
+function starterForLanguage(language){
+  const starters={
+    c:STARTER,cpp:'#include <iostream>\nusing namespace std;\nint main() {\n    cout << "Hello, world!" << endl;\n    return 0;\n}',
+    python:'print("Hello, world!")',java:'public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, world!");\n    }\n}',
+    php:'<?php\necho "Hello, world!\\n";\n?>',javascript:'console.log("Hello, world!");',typescript:'console.log("Hello, world!");',
+    go:'package main\nimport "fmt"\nfunc main() {\n    fmt.Println("Hello, world!")\n}',rust:'fn main() {\n    println!("Hello, world!");\n}',
+    csharp:'using System;\nclass Program {\n    static void Main() {\n        Console.WriteLine("Hello, world!");\n    }\n}',ruby:'puts "Hello, world!"'
+  };return starters[language]||STARTER;
+}
+function sampleForLanguage(language,kind){
+  if(language==='c')return SAMPLES[kind];
+  if(language==='cpp')return kind==='sum'?'#include <iostream>\nusing namespace std;\nint main() { int a=12, b=8; cout << "The sum is " << a+b << endl; return 0; }':kind==='loop'?'#include <iostream>\nusing namespace std;\nint main() { for(int i=1;i<=5;i++) cout << "Count: " << i << endl; return 0; }':starterForLanguage(language);
+  if(language==='python')return kind==='sum'?'first, second = 12, 8\nprint("The sum is", first + second)':kind==='loop'?'for i in range(1, 6):\n    print("Count:", i)':starterForLanguage(language);
+  if(language==='java')return kind==='sum'?'public class Main { public static void main(String[] args) { int first=12, second=8; System.out.println("The sum is " + (first+second)); } }':kind==='loop'?'public class Main { public static void main(String[] args) { for(int i=1;i<=5;i++) System.out.println("Count: " + i); } }':starterForLanguage(language);
+  if(language==='php')return kind==='sum'?'<?php\n$first=12; $second=8; echo "The sum is ".($first+$second)."\\n";':kind==='loop'?'<?php\nfor ($i=1; $i<=5; $i++) echo "Count: $i\\n";':starterForLanguage(language);
+  if(language==='javascript'||language==='typescript')return kind==='sum'?'const first=12, second=8;\nconsole.log("The sum is", first + second);':kind==='loop'?'for(let i=1;i<=5;i++) console.log("Count:", i);':starterForLanguage(language);
+  if(language==='go')return kind==='sum'?'package main\nimport "fmt"\nfunc main(){ first,second:=12,8; fmt.Println("The sum is",first+second) }':kind==='loop'?'package main\nimport "fmt"\nfunc main(){ for i:=1;i<=5;i++ { fmt.Println("Count:",i) } }':starterForLanguage(language);
+  if(language==='rust')return kind==='sum'?'fn main() { let (a,b)=(12,8); println!("The sum is {}",a+b); }':kind==='loop'?'fn main() { for i in 1..=5 { println!("Count: {}",i); } }':starterForLanguage(language);
+  if(language==='csharp')return kind==='sum'?'using System; class Program { static void Main() { int a=12,b=8; Console.WriteLine("The sum is " + (a+b)); } }':kind==='loop'?'using System; class Program { static void Main() { for(int i=1;i<=5;i++) Console.WriteLine("Count: " + i); } }':starterForLanguage(language);
+  if(language==='ruby')return kind==='sum'?'first, second = 12, 8\nputs "The sum is #{first + second}"':kind==='loop'?'(1..5).each { |i| puts "Count: #{i}" }':starterForLanguage(language);
+  return starterForLanguage(language);
+}
 const codeEl = document.querySelector('#code');
+const languageEl=document.querySelector('#language');
+const questionEl=document.querySelector('#program-question');
 const outEl = document.querySelector('#output');
 const outputTextEl = document.createElement('span');
 const terminalRow = document.querySelector('#terminal-input-row');
 const terminalInput = document.querySelector('#terminal-input');
 const diagEl = document.querySelector('#diagnostics');
 const statusEl = document.querySelector('#console-status');
-const backendURL = (document.querySelector('meta[name="c-checker-api"]')?.content || '').trim();
 let toastTimer;
 let compileInProgress = false;
 let latestConsole = null;
+let studentName = (()=>{try{return sessionStorage.getItem('clab-student-name')||'';}catch{return '';}})();
+const languageExt={c:'c',cpp:'cpp',python:'py',java:'java',php:'php',javascript:'js',typescript:'ts',go:'go',rust:'rs',csharp:'cs',ruby:'rb'};
+let activeLanguage='c';
+const codeByLanguage={c:STARTER};
 
 function refreshEditor() {
   const lines = codeEl.value.split('\n').length;
@@ -182,30 +208,86 @@ function staticSafetyProblem(source) {
   if (source.length > 50000) return 'This editor accepts up to 50,000 characters at a time.';
   return null;
 }
+let resolveNamePrompt=null;
+function ensureStudentName(){
+  if(studentName)return Promise.resolve(studentName);
+  const dialog=document.querySelector('#student-name-dialog'),field=document.querySelector('#student-name-field');
+  return new Promise(resolve=>{resolveNamePrompt=resolve;field.value='';dialog.showModal();field.focus();});
+}
+function finishNamePrompt(value){
+  if(value){studentName=value.trim().replace(/[\r\n\t]/g,' ').slice(0,80);try{sessionStorage.setItem('clab-student-name',studentName);}catch{}}
+  const resolve=resolveNamePrompt;resolveNamePrompt=null;if(resolve)resolve(studentName||null);
+}
+document.querySelector('#student-name-form').addEventListener('submit',event=>{event.preventDefault();const value=document.querySelector('#student-name-field').value.trim();if(!value)return;finishNamePrompt(value);document.querySelector('#student-name-dialog').close();});
+document.querySelector('#cancel-name').addEventListener('click',()=>{finishNamePrompt('');document.querySelector('#student-name-dialog').close();});
+document.querySelector('#student-name-dialog').addEventListener('cancel',()=>{finishNamePrompt('');});
+document.querySelector('#change-name').addEventListener('click',()=>{studentName='';try{sessionStorage.removeItem('clab-student-name');}catch{}document.querySelector('#student-name-dialog').showModal();document.querySelector('#student-name-field').focus();});
+
+function localProgramFromQuestion(question,language){
+  const q=question.toLowerCase();let intent='';
+  if(/even|odd/.test(q))intent='even';
+  else if(/factorial/.test(q))intent='factorial';
+  else if(/sum/.test(q)&&/(1\s*(to|through|and)\s*(n|\d+)|first\s+n|natural)/.test(q))intent='sum_n';
+  else if(/sum|add|addition|total/.test(q)&&/(number|two|input|enter|user|values)/.test(q))intent='add';
+  else if(/hello|world|greet/.test(q))intent='hello';
+  if(!intent)return null;
+  const templates={
+    c:{
+      hello:STARTER,
+      even:'#include <stdio.h>\nint main(void){int n;printf("Enter an integer: ");if(scanf("%d",&n)!=1)return 1;printf("%d is %s\\n",n,n%2==0?"even":"odd");return 0;}',
+      add:'#include <stdio.h>\nint main(void){double a,b;printf("Enter two numbers: ");if(scanf("%lf %lf",&a,&b)!=2)return 1;printf("Sum = %.2f\\n",a+b);return 0;}',
+      factorial:'#include <stdio.h>\nint main(void){int n;unsigned long long f=1;printf("Enter a non-negative integer: ");if(scanf("%d",&n)!=1||n<0)return 1;for(int i=2;i<=n;i++)f*=i;printf("Factorial = %llu\\n",f);return 0;}',
+      sum_n:'#include <stdio.h>\nint main(void){int n;long long sum=0;printf("Enter n: ");if(scanf("%d",&n)!=1)return 1;for(int i=1;i<=n;i++)sum+=i;printf("Sum = %lld\\n",sum);return 0;}'},
+    cpp:{hello:starterForLanguage('cpp'),even:'#include <iostream>\nint main(){int n;std::cout<<"Enter an integer: ";if(!(std::cin>>n))return 1;std::cout<<n<<" is "<<(n%2==0?"even":"odd")<<"\\n";}',add:'#include <iostream>\nint main(){double a,b;std::cout<<"Enter two numbers: ";if(!(std::cin>>a>>b))return 1;std::cout<<"Sum = "<<a+b<<"\\n";}',factorial:'#include <iostream>\nint main(){int n;unsigned long long f=1;std::cout<<"Enter a non-negative integer: ";if(!(std::cin>>n)||n<0)return 1;for(int i=2;i<=n;i++)f*=i;std::cout<<"Factorial = "<<f<<"\\n";}',sum_n:'#include <iostream>\nint main(){int n;long long sum=0;std::cout<<"Enter n: ";if(!(std::cin>>n))return 1;for(int i=1;i<=n;i++)sum+=i;std::cout<<"Sum = "<<sum<<"\\n";'},
+    python:{hello:'print("Hello, world!")',even:'n = int(input("Enter an integer: "))\nprint(f"{n} is {\'even\' if n % 2 == 0 else \'odd\'}")',add:'a, b = map(float, input("Enter two numbers separated by a space: ").split())\nprint("Sum =", a + b)',factorial:'n = int(input("Enter a non-negative integer: "))\nfactorial = 1\nfor i in range(2, n + 1):\n    factorial *= i\nprint("Factorial =", factorial)',sum_n:'n = int(input("Enter n: "))\nprint("Sum =", sum(range(1, n + 1)))'},
+    java:{hello:starterForLanguage('java'),even:'import java.util.Scanner;\npublic class Main { public static void main(String[] args) { Scanner s=new Scanner(System.in); System.out.print("Enter an integer: "); int n=s.nextInt(); System.out.println(n+" is "+(n%2==0?"even":"odd")); } }',add:'import java.util.Scanner;\npublic class Main { public static void main(String[] args) { Scanner s=new Scanner(System.in); System.out.print("Enter two numbers: "); double a=s.nextDouble(), b=s.nextDouble(); System.out.println("Sum = "+(a+b)); } }',factorial:'import java.util.Scanner;\npublic class Main { public static void main(String[] args) { Scanner s=new Scanner(System.in); System.out.print("Enter a non-negative integer: "); int n=s.nextInt(); long f=1; for(int i=2;i<=n;i++)f*=i; System.out.println("Factorial = "+f); } }',sum_n:'import java.util.Scanner;\npublic class Main { public static void main(String[] args) { Scanner s=new Scanner(System.in); System.out.print("Enter n: "); int n=s.nextInt(); long sum=0; for(int i=1;i<=n;i++)sum+=i; System.out.println("Sum = "+sum); } }'},
+    php:{hello:starterForLanguage('php'),even:'<?php\n$n=(int)readline("Enter an integer: ");\necho $n." is ".($n%2===0?"even":"odd")."\\n";',add:'<?php\n[$a,$b]=array_map("floatval",explode(" ",readline("Enter two numbers separated by a space: ")));\necho "Sum = ".($a+$b)."\\n";',factorial:'<?php\n$n=(int)readline("Enter a non-negative integer: ");\n$f=1;for($i=2;$i<=$n;$i++)$f*=$i;echo "Factorial = $f\\n";',sum_n:'<?php\n$n=(int)readline("Enter n: ");\necho "Sum = ".($n*($n+1)/2)."\\n";'},
+    javascript:{hello:starterForLanguage('javascript'),even:'const n = Number(prompt("Enter an integer:"));\nconsole.log(`${n} is ${n % 2 === 0 ? "even" : "odd"}`);',add:'const [a,b] = prompt("Enter two numbers separated by a space:").split(/\\s+/).map(Number);\nconsole.log("Sum =", a + b);',factorial:'const n=Number(prompt("Enter a non-negative integer:")); let f=1; for(let i=2;i<=n;i++)f*=i; console.log("Factorial =",f);',sum_n:'const n=Number(prompt("Enter n:")); let sum=0; for(let i=1;i<=n;i++)sum+=i; console.log("Sum =",sum);'},
+    typescript:{hello:starterForLanguage('typescript'),even:'const n: number = Number(prompt("Enter an integer:"));\nconsole.log(`${n} is ${n % 2 === 0 ? "even" : "odd"}`);',add:'const [a,b] = (prompt("Enter two numbers separated by a space:") || "").split(/\\s+/).map(Number);\nconsole.log("Sum =", a + b);',factorial:'const n: number = Number(prompt("Enter a non-negative integer:")); let f = 1; for(let i=2;i<=n;i++) f*=i; console.log("Factorial =",f);',sum_n:'const n: number = Number(prompt("Enter n:")); let sum=0; for(let i=1;i<=n;i++) sum+=i; console.log("Sum =",sum);'},
+    go:{hello:starterForLanguage('go'),even:'package main\nimport "fmt"\nfunc main(){var n int;fmt.Print("Enter an integer: ");fmt.Scan(&n);if n%2==0{fmt.Println(n,"is even")}else{fmt.Println(n,"is odd")}}',add:'package main\nimport "fmt"\nfunc main(){var a,b float64;fmt.Print("Enter two numbers: ");fmt.Scan(&a,&b);fmt.Println("Sum =",a+b)}',factorial:'package main\nimport "fmt"\nfunc main(){var n int;fmt.Print("Enter a non-negative integer: ");fmt.Scan(&n);f:=1;for i:=2;i<=n;i++{f*=i};fmt.Println("Factorial =",f)}',sum_n:'package main\nimport "fmt"\nfunc main(){var n,sum int;fmt.Print("Enter n: ");fmt.Scan(&n);for i:=1;i<=n;i++{sum+=i};fmt.Println("Sum =",sum)}'},
+    rust:{hello:starterForLanguage('rust'),even:'use std::io;\nfn main(){let mut s=String::new();println!("Enter an integer:");io::stdin().read_line(&mut s).unwrap();let n:i32=s.trim().parse().unwrap_or(0);println!("{} is {}",n,if n%2==0{"even"}else{"odd"});}',add:'use std::io;\nfn main(){let mut s=String::new();println!("Enter two numbers:");io::stdin().read_line(&mut s).unwrap();let v:Vec<f64>=s.split_whitespace().filter_map(|x|x.parse().ok()).collect();if v.len()>=2{println!("Sum = {}",v[0]+v[1]);}}',factorial:'use std::io;\nfn main(){let mut s=String::new();println!("Enter a non-negative integer:");io::stdin().read_line(&mut s).unwrap();let n:u64=s.trim().parse().unwrap_or(0);let f=(1..=n).fold(1u64,|a,b|a.saturating_mul(b));println!("Factorial = {}",f);}',sum_n:'use std::io;\nfn main(){let mut s=String::new();println!("Enter n:");io::stdin().read_line(&mut s).unwrap();let n:i64=s.trim().parse().unwrap_or(0);println!("Sum = {}",n*(n+1)/2);}'},
+    csharp:{hello:starterForLanguage('csharp'),even:'using System; class Program { static void Main() { Console.Write("Enter an integer: "); int n=int.Parse(Console.ReadLine() ?? "0"); Console.WriteLine($"{n} is {(n%2==0?"even":"odd")}"); } }',add:'using System; class Program { static void Main() { Console.Write("Enter two numbers: "); var p=(Console.ReadLine() ?? "").Split(); Console.WriteLine("Sum = " + (double.Parse(p[0])+double.Parse(p[1]))); } }',factorial:'using System; class Program { static void Main() { Console.Write("Enter a non-negative integer: "); int n=int.Parse(Console.ReadLine() ?? "0"); long f=1; for(int i=2;i<=n;i++)f*=i; Console.WriteLine("Factorial = " + f); } }',sum_n:'using System; class Program { static void Main() { Console.Write("Enter n: "); int n=int.Parse(Console.ReadLine() ?? "0"),sum=0; for(int i=1;i<=n;i++)sum+=i; Console.WriteLine("Sum = " + sum); } }'},
+    ruby:{hello:starterForLanguage('ruby'),even:'print "Enter an integer: "\nn = gets.to_i\nputs "#{n} is #{n.even? ? "even" : "odd"}"',add:'print "Enter two numbers: "\na, b = gets.split.map(&:to_f)\nputs "Sum = #{a + b}"',factorial:'print "Enter a non-negative integer: "\nn = gets.to_i\nf = (1..n).reduce(1, :*)\nputs "Factorial = #{f}"',sum_n:'print "Enter n: "\nn = gets.to_i\nputs "Sum = #{(1..n).sum}"'}
+  };
+  return templates[language]?.[intent]||null;
+}
+function removeCodeFence(text){return String(text||'').trim().replace(/^```(?:[a-z0-9+#.-]+)?\s*/i,'').replace(/\s*```$/,'').trim();}
+async function generateProgram(){
+  const question=questionEl.value.trim(),language=languageEl.value;
+  if(!question){toast('Describe the program first.');questionEl.focus();return;}
+  const button=document.querySelector('#generate-program'),note=document.querySelector('#generate-note');button.disabled=true;button.textContent='Generating…';
+  try{
+    const generated=localProgramFromQuestion(question,language);
+    if(!generated)throw new Error('The offline generator handles hello-world, even/odd, adding two numbers, factorial, and sum-to-n questions. This description needs an approved AI generation service; your request was not sent anywhere.');
+    codeEl.value=generated;refreshEditor();codeEl.focus();note.textContent='Generated code is editable. Review it, then run it.';toast(`${language.toUpperCase()} program generated.`);
+  }catch(error){toast(error.message||'Could not generate code.');}
+  finally{button.disabled=false;button.textContent='✦ Generate program';}
+}
 async function compileRun() {
   if (compileInProgress) return;
   const source = codeEl.value;
-  if (!source.trim()) { setOutput('Type a C program first.'); return; }
-  compileInProgress = true;
+  if (!source.trim()) { setOutput('Write or generate a program first.'); return; }
+  compileInProgress=true;document.querySelector('#run').disabled=true;
+  const learner=await ensureStudentName();
+  if(!learner){compileInProgress=false;document.querySelector('#run').disabled=false;return;}
   latestConsole = null; document.querySelector('#download-jpg').disabled = true;
-  document.querySelector('#run').disabled = true;
   let start = 0; diagEl.hidden = true; statusEl.classList.remove('error','finished');
-  document.querySelector('#mode-label').textContent = 'Browser WASM';
+  const language=languageEl.value;
+  const local=['c','cpp','python'].includes(language);
+  document.querySelector('#mode-label').textContent = local ? (language==='python'?'Python WASM':'Browser WASM') : 'Backend needed';
   document.querySelector('#elapsed').textContent = 'Running…';
-  document.querySelector('#console-title').textContent='C:\\Users\\Student\\Documents\\main.exe';
-  statusEl.firstElementChild.lastChild.textContent = ' WAITING FOR STUDENT NAME';
-  setOutput('Student name: ');
+  const safeName=learner.replace(/[^a-zA-Z0-9._ -]/g,'').trim().replace(/\s+/g,'_').slice(0,32)||'Student';
+  const executableLanguages=['c','cpp','java','csharp','go','rust'];
+  const windowTitle=`C:\\Users\\${safeName}\\Documents\\main.${executableLanguages.includes(language)?'exe':languageExt[language]||'exe'}`;
+  document.querySelector('#console-title').textContent=windowTitle;
+  statusEl.firstElementChild.lastChild.textContent = ' COMPILING';
+  setOutput('Preparing your program…');
   try {
-    const nameAnswer=await requestConsoleInput();
-    const studentName=nameAnswer.line.replace(/[\r\n\t]/g,' ').trim().slice(0,80)||'Student';
-    const safeName=studentName.replace(/[^a-zA-Z0-9._ -]/g,'').trim().replace(/\s+/g,'_').slice(0,32)||'Student';
-    const windowTitle=`C:\\Users\\${safeName}\\Documents\\main.exe`;
-    document.querySelector('#console-title').textContent=windowTitle;
-    let inputHistory='', previousRunOutput='', transcript=`Student name: ${studentName}\n`, endOfInput=false;
-    start=performance.now();statusEl.firstElementChild.lastChild.textContent=' COMPILING';
-    setProgramOutput(transcript+'Compiling your program…\n');
+    if(!local)throw new Error(`${language.toUpperCase()} program execution needs a secure, language-enabled backend. This page does not send your source code to an unconfigured service.`);
+    let inputHistory='', previousRunOutput='', transcript='', endOfInput=false;
+    start=performance.now();
     while(true){
-      const result=await compileLocally(source,inputHistory,endOfInput);
+      const result=await compileLocally(source,inputHistory,endOfInput,language);
       if(!result.ok){
         statusEl.classList.add('error');statusEl.firstElementChild.lastChild.textContent=' COMPILATION ERROR';
         document.querySelector('#elapsed').textContent=`${((performance.now()-start)/1000).toFixed(3)}s`;
@@ -238,17 +320,11 @@ async function compileRun() {
     document.querySelector('#run').disabled = false;
   }
 }
-async function compileRemote(source, stdin = '') {
-  const response = await fetch(`${backendURL.replace(/\/$/, '')}/api/run`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:source,stdin}),signal:AbortSignal.timeout(12000)});
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Backend returned HTTP ${response.status}.`);
-  return data;
-}
-async function compileLocally(source, stdin = '', endOfInput = false) {
+async function compileLocally(source, stdin = '', endOfInput = false, language='c') {
   const blocked = staticSafetyProblem(source);
   if (blocked) return {ok:false,error:blocked,diagnostic:blocked};
-  if (window.CLabCompiler?.run) return window.CLabCompiler.run(source, stdin, endOfInput);
-  const error = 'The browser compiler could not be started. Reload the page and try again.';
+  if (window.CLabCompiler?.run) return window.CLabCompiler.run(source, stdin, endOfInput, language);
+  const error = 'The browser language runtime could not be started. Reload the page and try again.';
   return {ok:false,error,diagnostic:error};
 }
 async function recognizeFile(file) {
@@ -313,15 +389,26 @@ async function pdfPages(file) {
   return pages;
 }
 codeEl.value = STARTER; refreshEditor();
+languageEl.addEventListener('change',()=>{
+  codeByLanguage[activeLanguage]=codeEl.value;activeLanguage=languageEl.value;
+  codeEl.value=codeByLanguage[activeLanguage]??starterForLanguage(activeLanguage);
+  document.querySelector('#file-name').textContent=`main.${languageExt[activeLanguage]||'txt'}`;
+  document.querySelector('#generate-note').textContent=activeLanguage==='c'||activeLanguage==='cpp'||activeLanguage==='python'?'Common beginner tasks generate offline. C, C++ and Python run in this tab.':'Common beginner tasks generate offline; running this language needs a configured, approved runner.';
+  refreshEditor();
+});
 codeEl.addEventListener('input', refreshEditor);
 codeEl.addEventListener('scroll', () => { document.querySelector('#line-numbers').scrollTop = codeEl.scrollTop; });
 document.querySelector('#run').addEventListener('click', compileRun);
 document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); compileRun(); } });
-document.querySelectorAll('[data-sample]').forEach(btn => btn.addEventListener('click', () => { codeEl.value=SAMPLES[btn.dataset.sample];refreshEditor();codeEl.focus(); }));
+document.querySelectorAll('[data-sample]').forEach(btn => btn.addEventListener('click', () => { codeEl.value=sampleForLanguage(activeLanguage,btn.dataset.sample);codeByLanguage[activeLanguage]=codeEl.value;refreshEditor();codeEl.focus(); }));
+document.querySelector('#generate-program').addEventListener('click',generateProgram);
 document.querySelector('#upload').addEventListener('click', () => document.querySelector('#file-input').click());
 document.querySelector('#file-input').addEventListener('change', e => { if(e.target.files[0]) recognizeFile(e.target.files[0]); e.target.value=''; });
 document.querySelector('#copy-code').addEventListener('click', async () => { try { await navigator.clipboard.writeText(codeEl.value);toast('Code copied.'); } catch { toast('Copy is unavailable in this browser.'); } });
-document.querySelector('#reset-code').addEventListener('click', () => { codeEl.value=STARTER;refreshEditor();toast('Starter program restored.'); });
+document.querySelector('#reset-code').addEventListener('click', () => { codeEl.value=starterForLanguage(activeLanguage);codeByLanguage[activeLanguage]=codeEl.value;refreshEditor();toast(`${activeLanguage.toUpperCase()} starter program restored.`); });
 document.querySelector('#clear-output').addEventListener('click', () => { outEl.replaceChildren();terminalRow.hidden=true;diagEl.hidden=true;latestConsole=null;document.querySelector('#console-title').textContent='C:\\Users\\Student\\Documents\\main.exe';document.querySelector('#download-jpg').disabled=true;document.querySelector('#elapsed').textContent='—';statusEl.classList.remove('error','finished');statusEl.firstElementChild.lastChild.textContent=' READY'; });
 document.querySelector('#download-jpg').addEventListener('click',downloadConsoleJpg);
 document.querySelector('#close-diagnostics').addEventListener('click', () => {diagEl.hidden=true;});
+document.querySelector('#generate-program').disabled=false;
+const warmCompiler=()=>{try{getWasmWorker().postMessage({type:'init'});}catch{}};
+if('requestIdleCallback'in window)requestIdleCallback(warmCompiler,{timeout:2000});else setTimeout(warmCompiler,1500);
