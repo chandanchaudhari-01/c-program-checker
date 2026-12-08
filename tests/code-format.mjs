@@ -15,4 +15,20 @@ int main()
     return 0;
 }`);
 assert.equal(formatGeneratedCode('print("Hello, world!")','python'),'print("Hello, world!")');
+const compactEvenOdd='#include <stdio.h> int main(void){int n;printf("Enter an integer: ");if(scanf("%d",&n)!=1)return 1;printf("%d is %s\\n",n,n%2==0?"even":"odd");return 0;}';
+const expectedEvenOdd=[
+  '#include <stdio.h>',
+  '',
+  'int main(void)',
+  '{',
+  '    int n;',
+  '    printf("Enter an integer: ");',
+  '    if (scanf("%d", &n) != 1) {',
+  '        return 1;',
+  '    }',
+  '    printf("%d is %s\\n", n, n % 2 == 0 ? "even" : "odd");',
+  '    return 0;',
+  '}'
+].join('\n');
+assert.equal(formatGeneratedCode(compactEvenOdd,'c'),expectedEvenOdd);
 console.log('Generated-code formatting checks passed.');

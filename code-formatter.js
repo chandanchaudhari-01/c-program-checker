@@ -5,7 +5,7 @@ export function formatGeneratedCode(value,language='c'){
   if(!source||!BRACE_LANGUAGES.has(language))return source;
   source=source.replace(/(#\s*include\s*(?:<[^>\r\n]+>|"[^"\r\n]+"))[ \t]*/g,'$1\n');
 
-  const lines=[];let line='',indent=0,parenDepth=0,quote='',escaped=false,lineComment=false,blockComment=false;
+  const lines=[];let line='',indent=0,parenDepth=0,quote='',escaped=false,lineComment=false,blockComment=false,closeInlineReturnBlock=false;
   const emit=()=>{const value=line.trim();if(value)lines.push(`${'    '.repeat(Math.max(0,indent))}${value}`);line='';};
   const space=()=>{if(line&&!line.endsWith(' '))line+=' ';};
   for(let i=0;i<source.length;i++){
@@ -20,9 +20,15 @@ export function formatGeneratedCode(value,language='c'){
     if(ch==='/'&&next==='/'){space();line+='//';i++;lineComment=true;continue;}
     if(ch==='/'&&next==='*'){space();line+='/*';i++;blockComment=true;continue;}
     if(ch==='"'||ch==="'"||ch==='`'){line+=ch;quote=ch;continue;}
-    if(ch==='('){parenDepth++;line+=ch;continue;}
-    if(ch===')'){parenDepth=Math.max(0,parenDepth-1);line+=ch;continue;}
+    if(ch==='('){if(/\b(?:if|for|while|switch)\s*$/.test(line))space();parenDepth++;line+=ch;continue;}
+    if(ch===')'){
+      parenDepth=Math.max(0,parenDepth-1);line+=ch;
+      if(parenDepth===0&&/^\s*(?:if|while)\s*\(/.test(line)&&/^\s*return\b[^;]*;/.test(source.slice(i+1))){line+=' {';emit();indent++;closeInlineReturnBlock=true;}
+      continue;
+    }
     if(ch===','){line+=',';space();continue;}
+    if(ch==='?'){space();line+='?';space();continue;}
+    if(ch===':'&&line.includes('?')&&next!==':'){space();line+=':';space();continue;}
     if(ch==='{'||ch==='}'){
       if(ch==='{'){
         emit();line='{';emit();indent++;
@@ -34,7 +40,7 @@ export function formatGeneratedCode(value,language='c'){
       }
       continue;
     }
-    if(ch===';'&&parenDepth===0){line+=';';emit();continue;}
+    if(ch===';'&&parenDepth===0){line+=';';emit();if(closeInlineReturnBlock){indent=Math.max(0,indent-1);line='}';emit();closeInlineReturnBlock=false;}continue;}
     if('=+-*/%<>!&|'.includes(ch)){
       const previous=line.trimEnd().slice(-1);
       const unaryAddress=ch==='&'&&next!=='&'&&(!previous||/[([{,=:?]/.test(previous));
