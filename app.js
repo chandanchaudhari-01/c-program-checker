@@ -127,7 +127,16 @@ async function recognizeFile(file) {
   try {
     let images;
     if (isPDF) images = await pdfPages(file);
-    else images = [await createImageBitmap(file)];
+    else {
+      // Tesseract.js reads canvas/image elements reliably; passing an ImageBitmap directly
+      // can fail in its worker with "Error attempting to read image".
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      canvas.getContext('2d').drawImage(bitmap, 0, 0);
+      bitmap.close();
+      images = [canvas];
+    }
     const parts = [];
     for (const image of images.slice(0, 8)) {
       const result = await Tesseract.recognize(image, 'eng', {logger: m => { if (m.status === 'recognizing text') document.querySelector('#mode-label').textContent = `OCR ${Math.round((m.progress || 0) * 100)}%`; }});
@@ -137,7 +146,7 @@ async function recognizeFile(file) {
     codeEl.value = parts.join('\n\n/* --- next page --- */\n\n').trim(); refreshEditor(); codeEl.focus();
     document.querySelector('#mode-label').textContent = 'Browser compiler';
     toast('Text extracted. Review and edit the code before running it.');
-  } catch (e) { document.querySelector('#mode-label').textContent = 'Browser compiler'; toast(`Could not read this file: ${e.message}`); }
+  } catch (e) { document.querySelector('#mode-label').textContent = 'Browser compiler'; toast(`Could not read this file: ${e?.message || 'OCR could not process the image. Please try another PNG or JPG.'}`); }
 }
 async function pdfPages(file) {
   if (!window.pdfjsLib) throw new Error('PDF reader failed to load.');
