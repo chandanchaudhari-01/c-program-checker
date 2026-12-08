@@ -51,6 +51,12 @@ For a project Pages URL, allowlist its exact origin, such as `https://YOUR-USER.
 
 ### Connect free AI program generation
 
+#### Deploy the API on Render
+
+This repository includes a Render Blueprint at render.yaml. In Render, create a new Blueprint Instance and connect chandanchaudhari-01/c-program-checker. Render reads the file, selects its Free web service plan, and prompts for the secret OPENROUTER_API_KEY. Enter the key in Render's secret field, not in GitHub or this repository. The Blueprint pins OPENROUTER_MODEL=openrouter/free and allows only the GitHub Pages origin. Deploy, then test the service's /health URL. Render Free services sleep after 15 minutes without traffic and can take about a minute to wake. Review Render's [current free-service limitations](https://render.com/docs/free).
+
+After Render provides a URL such as https://c-program-checker-api.onrender.com, set that URL as the c-checker-api meta tag in index.html, push the change, and wait for GitHub Pages to finish deploying. Until the backend is deployed and connected, AI generation is unavailable on the site; local examples and browser compilation continue to work.
+
 OpenRouter is the default recommendation: it offers free models behind an OpenAI-compatible API, so it works with this existing backend. Free models can have low or changing capacity; OpenRouter documents a limit of 50 requests per day for `:free` models on accounts that have not purchased credits. Limits and model availability can change. See [OpenRouter's current free model list and limits](https://openrouter.ai/collections/free-models).
 
 1. Create an OpenRouter account and API key at [openrouter.ai](https://openrouter.ai/). If the key creation page shows a spending cap or credits, that is not a free AI allowance. Keep the key private.
