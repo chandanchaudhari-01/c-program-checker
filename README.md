@@ -47,7 +47,7 @@ For a project Pages URL, allowlist its exact origin, such as `https://YOUR-USER.
 
 Configure the deployed API URL without embedding any credential in the static site. In `app.js`, replace the `backendURL` initializer with your public API base URL, or add `<meta name="c-checker-api" content="https://YOUR-API.example.com">` in `index.html`. The API URL is public configuration, not a secret. Never put an API key in frontend files or Pages settings. If your backend needs a private provider credential, store it only in the backend host's secret environment settings.
 
-When a secure backend URL is configured, backend mode takes priority and sends the submitted C source plus the optional program input to that service when Run is pressed. It sends no image/PDF to the backend. Otherwise all compilation and execution stay in the local WASM worker.
+The browser WASM runner is used for console-style inline input. The optional API is provided for deployments that prefer server-side execution, but it currently accepts standard input as a complete payload rather than pausing at individual prompts. Images and PDFs are processed locally and are never sent to the API.
 
 ### Backend limits and safety notes
 
@@ -60,7 +60,7 @@ When a secure backend URL is configured, backend mode takes priority and sends t
 
 The app recognizes English text in up to eight PDF pages and supports images up to 12 MB. It enlarges and cleans images, retries low-confidence pages, and reports a confidence estimate. Clear, straight-on images of printed code work best; handwriting, blur, perspective, and low contrast can still cause mistakes. Always review and edit recognized code before compiling. Scanned PDFs are rendered as images locally; no OCR service key is required.
 
-Program input is sent to `scanf` as standard input. It is displayed in a separate “Input sent to scanf” area so it is not mixed into the program's actual output. The console shows the program's output text without adding compiler bookkeeping. The **Download JPG** control saves a Dev-C++-style console image with the input, output, exit code, and run time clearly labeled. It is a visual export from this browser compiler, not a screenshot of the Dev-C++ application.
+Program input is requested directly at the program prompt in the console, so a program such as `printf("Number? "); scanf("%d", &n);` shows `Number? ` followed by the answer typed by the student. Each time more input is requested, the browser runner resumes by rerunning the program with the input lines collected so far and appends only the new output. This provides the familiar prompt-and-type flow for typical deterministic console exercises; programs that depend on clocks, random state, or external side effects may behave differently between input requests. The **Download JPG** control saves a Dev-C++-style console image with the prompt, inline answers, output, exit code, and run time. It is a visual export from this browser compiler, not a screenshot of the Dev-C++ application.
 
 ## Development checks
 

@@ -25,7 +25,7 @@ function getWasmWorker() {
       const match = diagnosticText.match(/main\.c:(\d+):(\d+):\s*(?:fatal )?error:\s*([^\n]+)/i);
       pending.resolve({ok:false,error:diagnosticText,diagnostic:match?{line:Number(match[1]),column:Number(match[2]),message:match[3]}:diagnosticText});
     } else {
-      pending.resolve({ok:true,stdout:data.output || data.stdout || '',stderr:data.stderr || '',exitCode:data.exitCode ?? 0});
+      pending.resolve({ok:true,stdout:data.stdout || data.output || '',stderr:data.stderr || '',output:data.output || data.stdout || '',inputNeeded:!!data.inputNeeded,exitCode:data.exitCode ?? 0});
     }
   };
   wasmWorker.onerror = event => {
@@ -39,12 +39,12 @@ function failWasmRun(id, message) {
   document.querySelector('#mode-label').textContent='Browser WASM';
   pending.resolve({ok:false,error:message,diagnostic:message});
 }
-function runInBrowserWasm(source, stdin) {
+function runInBrowserWasm(source, stdin, endOfInput = false) {
   const id=++wasmSequence;
   return new Promise(resolve=>{
     const pending={resolve,timer:setTimeout(()=>failWasmRun(id,'The compiler took too long to load. Check your connection and try again.'),wasmReady?12000:120000)};
     wasmPending.set(id,pending);
-    try { getWasmWorker().postMessage({type:'run',id,source,stdin}); }
+    try { getWasmWorker().postMessage({type:'run',id,source,stdin,endOfInput}); }
     catch(error) { failWasmRun(id,error.message || 'Could not start the compiler worker.'); }
   });
 }
@@ -77,6 +77,9 @@ int main(void) {
 };
 const codeEl = document.querySelector('#code');
 const outEl = document.querySelector('#output');
+const outputTextEl = document.createElement('span');
+const terminalRow = document.querySelector('#terminal-input-row');
+const terminalInput = document.querySelector('#terminal-input');
 const diagEl = document.querySelector('#diagnostics');
 const statusEl = document.querySelector('#console-status');
 const backendURL = (document.querySelector('meta[name="c-checker-api"]')?.content || '').trim();
@@ -96,19 +99,23 @@ function toast(message) {
 }
 function setOutput(text, kind = 'normal') {
   outEl.replaceChildren();
-  const line = document.createElement('pre'); line.className = kind === 'error' ? 'stderr' : 'output-line'; line.textContent = text;
-  outEl.append(line); outEl.scrollTop = 0;
+  outputTextEl.className = kind === 'error' ? 'stderr' : 'output-line'; outputTextEl.textContent = text;
+  outEl.append(outputTextEl); terminalRow.hidden=true; outEl.scrollTop = 0;
 }
-function setProgramOutput(stdout, stderr = '') {
+function setProgramOutput(stdout) {
   outEl.replaceChildren();
-  const main = document.createElement('pre'); main.className = 'output-line'; main.textContent = stdout || '';
-  outEl.append(main);
-  if (stderr) {
-    const error = document.createElement('pre'); error.className = 'stderr'; error.textContent = stderr;
-    outEl.append(error);
-  }
-  outEl.scrollTop = 0;
+  outputTextEl.className='output-line'; outputTextEl.textContent=stdout||'';
+  outEl.append(outputTextEl); if(!terminalRow.hidden) outEl.append(terminalRow); outEl.scrollTop=outEl.scrollHeight;
 }
+function requestConsoleInput(){
+  terminalRow.hidden=false; outEl.append(terminalRow); terminalInput.value=''; terminalInput.style.width='2ch'; terminalInput.focus();
+  return new Promise(resolve=>{
+    const finish=(eof=false)=>{terminalRow.hidden=true;terminalRow.removeEventListener('submit',submit);document.querySelector('#terminal-eof').removeEventListener('click',end);resolve({line:terminalInput.value,eof});};
+    const submit=event=>{event.preventDefault();finish(false);}; const end=()=>finish(true);
+    terminalRow.addEventListener('submit',submit,{once:true});document.querySelector('#terminal-eof').addEventListener('click',end,{once:true});
+  });
+}
+terminalInput.addEventListener('input',()=>{terminalInput.style.width=`${Math.max(2,terminalInput.value.length+1)}ch`;});
 function wrapCanvasText(ctx, text, maxWidth) {
   const result = [];
   for (const sourceLine of String(text).replace(/\r\n?/g, '\n').split('\n')) {
@@ -203,32 +210,36 @@ async function compileRun() {
   if (!source.trim()) { setOutput('Type a C program first.'); return; }
   compileInProgress = true;
   latestConsole = null; document.querySelector('#download-jpg').disabled = true;
-  const programInput = document.querySelector('#stdin').value;
-  document.querySelector('#input-recap').hidden = !programInput;
-  document.querySelector('#input-recap-text').textContent = programInput;
   document.querySelector('#run').disabled = true;
   const start = performance.now(); diagEl.hidden = true;
-  document.querySelector('#mode-label').textContent = backendURL ? 'Secure backend' : 'Browser WASM';
+  document.querySelector('#mode-label').textContent = 'Browser WASM';
   document.querySelector('#elapsed').textContent = 'Running…';
   statusEl.classList.remove('error'); statusEl.firstElementChild.lastChild.textContent = ' COMPILING';
   setOutput('Compiling your program…');
   try {
-    let result;
-    if (backendURL) {
-      result = await compileRemote(source, programInput);
-    } else {
-      result = await compileLocally(source, programInput);
+    let inputHistory='', previousRunOutput='', transcript='', endOfInput=false;
+    while(true){
+      const result=await compileLocally(source,inputHistory,endOfInput);
+      if(!result.ok){
+        statusEl.classList.add('error');statusEl.firstElementChild.lastChild.textContent=' COMPILATION ERROR';
+        document.querySelector('#elapsed').textContent=`${((performance.now()-start)/1000).toFixed(2)}s`;
+        setOutput(result.error||'Compilation failed.','error');explain(source,result.diagnostic||result.error);return;
+      }
+      const current=result.output||result.stdout||'';
+      const added=current.startsWith(previousRunOutput)?current.slice(previousRunOutput.length):current;
+      transcript+=added;previousRunOutput=current;setProgramOutput(transcript);
+      if(result.inputNeeded){
+        statusEl.firstElementChild.lastChild.textContent=' WAITING FOR INPUT';
+        const answer=await requestConsoleInput();
+        if(answer.eof){endOfInput=true;}else{inputHistory+=answer.line+'\n';transcript+=answer.line+'\n';setProgramOutput(transcript);}
+        continue;
+      }
+      const elapsed=((performance.now()-start)/1000).toFixed(2);
+      document.querySelector('#elapsed').textContent=`${elapsed}s`;
+      statusEl.firstElementChild.lastChild.textContent=` PROCESS RETURNED ${result.exitCode??0} (0x${(result.exitCode??0).toString(16).toUpperCase()})`;
+      latestConsole={stdin:'',stdout:transcript,stderr:'',exitCode:result.exitCode??0,elapsed};
+      document.querySelector('#download-jpg').disabled=false;break;
     }
-    const elapsed = ((performance.now() - start) / 1000).toFixed(2);
-    document.querySelector('#elapsed').textContent = `${elapsed}s`;
-    if (!result.ok) {
-      statusEl.classList.add('error'); statusEl.firstElementChild.lastChild.textContent = ' COMPILATION ERROR';
-      setOutput(result.error || 'Compilation failed.', 'error'); explain(source, result.diagnostic || result.error); return;
-    }
-    statusEl.firstElementChild.lastChild.textContent = ` PROCESS RETURNED ${result.exitCode ?? 0} (0x${(result.exitCode ?? 0).toString(16).toUpperCase()})`;
-    latestConsole = {stdin:programInput,stdout:result.stdout || '',stderr:result.stderr || '',exitCode:result.exitCode ?? 0,elapsed:elapsed};
-    setProgramOutput(latestConsole.stdout,latestConsole.stderr);
-    document.querySelector('#download-jpg').disabled = false;
   } catch (error) {
     document.querySelector('#elapsed').textContent = '—'; statusEl.classList.add('error'); statusEl.firstElementChild.lastChild.textContent = ' COMPILER UNAVAILABLE';
     setOutput(error.message || 'The compiler could not be reached.', 'error'); explain(source, error.message);
@@ -243,10 +254,10 @@ async function compileRemote(source, stdin = '') {
   if (!response.ok) throw new Error(data.error || `Backend returned HTTP ${response.status}.`);
   return data;
 }
-async function compileLocally(source, stdin = '') {
+async function compileLocally(source, stdin = '', endOfInput = false) {
   const blocked = staticSafetyProblem(source);
   if (blocked) return {ok:false,error:blocked,diagnostic:blocked};
-  if (window.CLabCompiler?.run) return window.CLabCompiler.run(source, stdin);
+  if (window.CLabCompiler?.run) return window.CLabCompiler.run(source, stdin, endOfInput);
   const error = 'The browser compiler could not be started. Reload the page and try again.';
   return {ok:false,error,diagnostic:error};
 }
@@ -321,6 +332,6 @@ document.querySelector('#upload').addEventListener('click', () => document.query
 document.querySelector('#file-input').addEventListener('change', e => { if(e.target.files[0]) recognizeFile(e.target.files[0]); e.target.value=''; });
 document.querySelector('#copy-code').addEventListener('click', async () => { try { await navigator.clipboard.writeText(codeEl.value);toast('Code copied.'); } catch { toast('Copy is unavailable in this browser.'); } });
 document.querySelector('#reset-code').addEventListener('click', () => { codeEl.value=STARTER;refreshEditor();toast('Starter program restored.'); });
-document.querySelector('#clear-output').addEventListener('click', () => { outEl.replaceChildren();diagEl.hidden=true;latestConsole=null;document.querySelector('#download-jpg').disabled=true;document.querySelector('#input-recap').hidden=true;document.querySelector('#elapsed').textContent='—';statusEl.classList.remove('error');statusEl.firstElementChild.lastChild.textContent=' READY'; });
+document.querySelector('#clear-output').addEventListener('click', () => { outEl.replaceChildren();terminalRow.hidden=true;diagEl.hidden=true;latestConsole=null;document.querySelector('#download-jpg').disabled=true;document.querySelector('#elapsed').textContent='—';statusEl.classList.remove('error');statusEl.firstElementChild.lastChild.textContent=' READY'; });
 document.querySelector('#download-jpg').addEventListener('click',downloadConsoleJpg);
 document.querySelector('#close-diagnostics').addEventListener('click', () => {diagEl.hidden=true;});

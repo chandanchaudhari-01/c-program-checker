@@ -6,7 +6,7 @@
   "scripts": {
     "copy:compiler": "clang-wasm-copy-assets public/clang",
     "build": "npm run copy:compiler && vite build",
-    "test": "node tests/wasm-smoke.mjs",
+    "test": "node tests/wasm-smoke.mjs && node tests/interactive-console.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
