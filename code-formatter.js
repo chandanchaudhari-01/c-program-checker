@@ -25,7 +25,7 @@ export function formatGeneratedCode(value,language='c'){
     if(ch===','){line+=',';space();continue;}
     if(ch==='{'||ch==='}'){
       if(ch==='{'){
-        space();line+='{';emit();indent++;
+        emit();line='{';emit();indent++;
       }else{
         emit();indent=Math.max(0,indent-1);line='}';
         let j=i+1;while(j<source.length&&/\s/.test(source[j]))j++;

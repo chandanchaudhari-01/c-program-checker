@@ -157,7 +157,7 @@ let studentName = (()=>{try{return sessionStorage.getItem('clab-student-name')||
 const languageExt={c:'c',cpp:'cpp',python:'py',java:'java',php:'php',javascript:'js',typescript:'ts',go:'go',rust:'rs',csharp:'cs',ruby:'rb'};
 let activeLanguage='c';
 const codeByLanguage={c:STARTER};
-document.querySelector('#generate-note').textContent=apiBase?'Describe any program, then choose Make my program.':'Try a common example, or connect Gemini to make a program from any question.';
+document.querySelector('#generate-note').textContent=apiBase?'Describe any program, then choose Make my program.':'Try a common example, or connect an AI service to make a program from any question.';
 
 function refreshEditor() {
   const lines = codeEl.value.split('\n').length;
@@ -305,17 +305,17 @@ async function generateProgram(){
   try{
     let generated;
     if(apiBase){
-      note.textContent='Sending only your question and language to Google Gemini. Your name and code are not sent.';
+      note.textContent='Sending only your question and language to the configured AI service. Your name and code are not sent.';
       const response=await fetch(`${apiBase}/api/generate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,language:languageEl.options[languageEl.selectedIndex].text})});
       const result=await response.json().catch(()=>({}));
-      if(!response.ok)throw new Error(result.error||'Gemini could not make the program. Please try again.');
+      if(!response.ok)throw new Error(result.error||'The AI service could not make the program. Please try again.');
       generated=String(result.code||'').trim();
-      if(!generated)throw new Error('Gemini returned no code. Try describing the task in a different way.');
+      if(!generated)throw new Error('The AI returned no code. Try describing the task in a different way.');
     }else generated=localProgramFromQuestion(question,language);
-    if(!generated)throw new Error('Connect Gemini to make programs from any question. For now, try hello world, even or odd, adding numbers, factorial, or sum to n.');
+    if(!generated)throw new Error('Connect an AI service to make programs from any question. For now, try hello world, even or odd, adding numbers, factorial, or sum to n.');
     generated=formatGeneratedCode(generated,language);
     codeEl.value=generated;refreshEditor();codeEl.focus();note.textContent=apiBase?'Code is ready. Review it, then run it.':'Code is ready. Review it, then run it.';toast('Your program is ready.');
-  }catch(error){note.textContent=apiBase?'Could not make the program. Check your connection or try again.':'Try an example below, or connect Gemini for any question.';toast(error.message||'Could not make the program.');}
+  }catch(error){note.textContent=apiBase?'Could not make the program. Check your connection or try again.':'Try an example below, or connect an AI service for any question.';toast(error.message||'Could not make the program.');}
   finally{button.disabled=false;button.textContent='Make my program';}
 }
 async function compileRun() {
@@ -454,7 +454,7 @@ languageEl.addEventListener('change',()=>{
   codeEl.value=codeByLanguage[activeLanguage]??starterForLanguage(activeLanguage);
   codeEl.setAttribute('aria-label',`${languageEl.options[languageEl.selectedIndex].text} code`);
   document.querySelector('#file-name').textContent=`main.${languageExt[activeLanguage]||'txt'}`;
-  document.querySelector('#generate-note').textContent=apiBase?'Make a simple '+languageEl.options[languageEl.selectedIndex].text+' program from your question.':`Try a common task in ${languageEl.options[languageEl.selectedIndex].text}, or connect Gemini for any question.`;
+  document.querySelector('#generate-note').textContent=apiBase?'Make a simple '+languageEl.options[languageEl.selectedIndex].text+' program from your question.':`Try a common task in ${languageEl.options[languageEl.selectedIndex].text}, or connect an AI service for any question.`;
   if(activeLanguage==='python'&&!pythonReady){document.querySelector('#mode-label').textContent='Loading Python';try{getWasmWorker().postMessage({type:'init-python'});}catch{}}
   refreshEditor();
 });

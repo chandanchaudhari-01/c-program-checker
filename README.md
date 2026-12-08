@@ -9,7 +9,7 @@ The app includes Clang compiled to WebAssembly for C and C++. Python uses Pyodid
 ## Features
 
 - Responsive dark editor and console inspired by desktop C IDEs, with C selected by default and C++, Python, Java, PHP, JavaScript, TypeScript, Go, Rust, C#, and Ruby available.
-- Gemini can create beginner-friendly programs from open-ended questions in any listed language. If Gemini is not configured, common beginner examples are generated locally.
+- OpenRouter can create beginner-friendly programs from open-ended questions in any listed language using a free model. Gemini remains available as a server-side alternative. If no provider is configured, common beginner examples are generated locally.
 - Student name is requested outside the console once per tab session, stored in `sessionStorage`, and never printed as part of program output. Closing the tab clears it; the **Name** control lets a student change it.
 - Starter code, sample programs, copy/reset, keyboard shortcut (Ctrl/⌘ + Enter), and line/character counts.
 - Image OCR with local Tesseract.js processing: images are enlarged and cleaned before recognition, and low-confidence pages get a second recognition pass. Recognized code stays editable and is never run automatically. OCR can still confuse similar characters, so review it before compiling.
@@ -49,24 +49,26 @@ npm start
 
 For a project Pages URL, allowlist its exact origin, such as `https://YOUR-USER.github.io`. Set `PORT` if required by your host, `RATE_LIMIT_PER_MINUTE` to tune the per-IP limit (default 12), and `PISTON_URL` to a trusted Piston endpoint. Piston's public API requires authorization; use a self-hosted Piston instance or set `PISTON_API_TOKEN` in the backend host's secret environment settings. Never put that token in the static site. For a production classroom, review the runner's privacy and retention terms.
 
-### Connect Google Gemini for open-ended program generation
+### Connect free AI program generation
 
-The Gemini endpoint receives only the written task and selected language after a student clicks **Make my program**. It does not receive the student name, editor contents, uploaded images, or program input. Generated code is returned to the browser and stays there. Do not include personal details in a question. Google’s pricing page indicates that free-tier prompts may be used to improve Google products; check [current Gemini API pricing and data terms](https://ai.google.dev/gemini-api/docs/pricing) before use. Free access has quotas and can change.
+OpenRouter is the default recommendation: it offers free models behind an OpenAI-compatible API, so it works with this existing backend. Free models can have low or changing capacity; OpenRouter documents a limit of 50 requests per day for `:free` models on accounts that have not purchased credits. Limits and model availability can change. See [OpenRouter's current free model list and limits](https://openrouter.ai/collections/free-models).
 
-1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey).
-2. Deploy `backend/` on a Node 20+ service that supports outbound HTTPS. Set `GEMINI_API_KEY` in that host’s **secret environment settings**, never in the Pages files.
-3. Set `ALLOWED_ORIGINS=https://chandanchaudhari-01.github.io`. Optionally set `GEMINI_MODEL`; the default is `gemini-3.5-flash-lite`.
+1. Create an OpenRouter account and API key at [openrouter.ai](https://openrouter.ai/). If the key creation page shows a spending cap or credits, that is not a free AI allowance. Keep the key private.
+2. Deploy `backend/` on a Node 20+ service that supports outbound HTTPS. Add `OPENROUTER_API_KEY` in that host's **secret environment settings**. Never place it in the Pages files or frontend source. The default model is `openrouter/free`; an optional `OPENROUTER_MODEL` must be `openrouter/free` or a model ID ending in `:free`. The server rejects paid model IDs.
+3. Set `ALLOWED_ORIGINS=https://chandanchaudhari-01.github.io` in the backend host.
 4. Put the public backend base URL in the `c-checker-api` meta tag in `index.html`, for example `<meta name="c-checker-api" content="https://YOUR-BACKEND.example.com">`, then build and deploy the Pages site again.
 
-Until those steps are complete, the page only uses its small offline examples. The browser never receives or stores the Gemini API key.
+When `OPENROUTER_API_KEY` and `GEMINI_API_KEY` are both set, OpenRouter is selected. If only the Gemini key is set, the Gemini API is used instead; its default model is `gemini-3.5-flash-lite`, configurable through `GEMINI_MODEL`. Keep provider keys in backend host secrets only. Check each provider's current privacy/data settings and free limits before use. Do not include personal details in a question.
 
-The browser WASM runner is used for console-style inline input. Images and PDFs are processed locally. When connected, the Gemini API receives only the written task and selected language; it never receives the name, editor contents, uploads, or program input.
+The AI endpoint receives only the written task and selected language after the student clicks **Make my program**. It does not receive the student name, editor contents, uploaded images, or program input. Generated code is returned to the browser and stays there. Images and PDFs are processed locally. The code formatter lays out generated C/C++ in a readable multi-line format with the opening brace of `main` on its own line, declarations and statements on separate lines, and four-space indentation.
+
+Until a provider key and backend URL are configured, the page uses its small offline examples. The browser never receives or stores an AI provider key.
 
 ### Backend limits and safety notes
 
 - Source is limited to 50 KB, stdin to 4 KB, and backend request rate is limited per IP.
 - CORS only returns an allow-origin header for configured origins. CORS is a browser policy, not user authentication; public endpoints can still receive non-browser requests. Add an auth mechanism or classroom gateway before exposing a high-volume service.
-- The Gemini request has a 30-second deadline. The C execution route has a 10-second upstream deadline and asks the isolated executor for compile/run time and memory limits. Never replace the isolated executor with a local shell compiler unless you also deploy a hardened per-job sandbox.
+- The AI request has a 30-second deadline. The C execution route has a 10-second upstream deadline and asks the isolated executor for compile/run time and memory limits. Never replace the isolated executor with a local shell compiler unless you also deploy a hardened per-job sandbox.
 - Do not use this for secrets or sensitive student submissions. Configure provider and host retention controls appropriate to your institution.
 
 ## OCR notes

@@ -5,7 +5,8 @@ const compact='#include <stdio.h> int main(){float c,f;printf("Enter temperature
 const formatted=formatGeneratedCode(compact,'c');
 assert.equal(formatted,`#include <stdio.h>
 
-int main() {
+int main()
+{
     float c, f;
     printf("Enter temperature in Celsius: ");
     scanf("%f", &c);

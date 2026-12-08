@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createCompiler } from '@live-codes/clang-wasm';
+import {formatGeneratedCode} from '../code-formatter.js';
 
 const compiler = await createCompiler('c', {std:'gnu17', compileArgs:['-Wall','-Wextra']});
 const hello = await compiler.run('#include <stdio.h>\nint main(void) { puts("Hello, WASM!"); return 0; }');
@@ -15,4 +16,10 @@ assert.equal(broken.exitCode, null);
 assert.match(broken.errors.join('\n'), /error:|expected/i);
 
 await compiler.dispose();
-console.log('WASM smoke checks passed: output, stdin, and compiler diagnostics.');
+const temperature=formatGeneratedCode('#include <stdio.h> int main(){float c,f;printf("Enter temperature in Celsius: ");scanf("%f",&c);f=(c*9/5)+32;printf("Temperature in Fahrenheit = %.2f\\n",f);return 0;}','c');
+const formattedCompiler=await createCompiler('c',{std:'gnu17',compileArgs:['-Wall','-Wextra']});
+const formattedRun=await formattedCompiler.run(temperature,'25\n');
+assert.equal(formattedRun.exitCode,0);
+assert.match(formattedRun.stdout,/Temperature in Fahrenheit = 77\.00/);
+await formattedCompiler.dispose();
+console.log('WASM smoke checks passed: output, stdin, compiler diagnostics, and formatted temperature program.');
