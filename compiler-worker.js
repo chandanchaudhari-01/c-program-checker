@@ -15,12 +15,14 @@ function ensureToolchain(){
 async function runCppFamily(data,toolchain){
   const language=data.language==='cpp'?'CPP':'C',fileName=data.language==='cpp'?'main.cpp':'main.c';
   if(cachedSource!==data.source||cachedLanguage!==data.language||!cachedArtifact){
+    self.postMessage({type:'phase',id:data.id,language:data.language,phase:'compiling'});
     const stdFlag=data.language==='cpp'?'-std=gnu++20':'-std=gnu17';
     const built=await toolchain.lock(()=>toolchain.captureCompilerOutput(()=>toolchain.runtime.compileArtifact(data.source+CONSOLE_SHIM,{language,fileName,compileArgs:[...CLANG_DRIVER_DEFAULT_ARGS,stdFlag,'-Wall','-Wextra']})));
     if(built.error){const errors=compilerDiagnostics(built.raw);return {ok:false,error:built.raw||String(built.error),errors:errors.length?errors:[String(built.error?.message||built.error)]};}
     cachedSource=data.source;cachedLanguage=data.language;cachedArtifact=built.result;
   }
   const output=[],bytes=new TextEncoder().encode(data.stdin||'');let bytesSent=false;
+  self.postMessage({type:'phase',id:data.id,language:data.language,phase:'running'});
   const stdin=()=>{if(!bytesSent){bytesSent=true;if(bytes.length)return bytes;}if(data.endOfInput)return null;throw new Error(INPUT_NEEDED);};
   try{
     const result=await toolchain.lock(()=>toolchain.execute(cachedArtifact,{stdin,stdout:chunk=>output.push(String(chunk)),stderr:chunk=>output.push(String(chunk))}));
@@ -34,6 +36,7 @@ async function runPython(data){
   const pyodide=await ensurePython(data.id),output=[];
   pyodide.setStdout({raw:byte=>output.push(String.fromCharCode(byte))});
   pyodide.setStderr({raw:byte=>output.push(String.fromCharCode(byte))});
+  self.postMessage({type:'phase',id:data.id,language:'python',phase:'running'});
   const inputs=(data.stdin||'').split('\n');if(inputs.at(-1)==='')inputs.pop();
   const queueLiteral=JSON.stringify(inputs);
   const source=`import builtins\n__clab_queue=${queueLiteral}\nclass __ClabNeedInput(Exception): pass\ndef __clab_input(prompt=''):\n    if prompt: print(prompt, end='', flush=True)\n    if not __clab_queue: raise __ClabNeedInput('CLAB_INPUT_NEEDED')\n    return __clab_queue.pop(0)\nbuiltins.input=__clab_input\n__clab_scope={'__name__':'__main__'}\nexec(compile(${JSON.stringify(data.source)}, '<main.py>', 'exec'), __clab_scope)\n`;

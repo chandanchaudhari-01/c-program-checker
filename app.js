@@ -1,3 +1,5 @@
+import {formatGeneratedCode} from './code-formatter.js';
+
 let wasmWorker;
 const apiBase=(document.querySelector('meta[name="c-checker-api"]')?.content||'').trim().replace(/\/$/,'');
 let wasmReady = false;
@@ -10,6 +12,17 @@ function getWasmWorker() {
   if (wasmWorker) return wasmWorker;
   wasmWorker = new Worker(new URL('./compiler-worker.js', import.meta.url), {type:'module'});
   wasmWorker.onmessage = ({data}) => {
+    if(data.type==='phase'){
+      const pending=wasmPending.get(data.id);
+      if(pending){
+        clearTimeout(pending.timer);
+        const compiling=data.phase==='compiling';
+        pending.timer=setTimeout(()=>failWasmRun(data.id,compiling?'Compilation is taking too long. Try a smaller program.':'Your program ran for too long and was stopped.'),compiling?60000:12000);
+      }
+      document.querySelector('#mode-label').textContent=data.phase==='compiling'?'Compiling':'Running';
+      statusEl.firstElementChild.lastChild.textContent=data.phase==='compiling'?' COMPILING':' RUNNING';
+      return;
+    }
     if(data.type==='progress'){
       document.querySelector('#mode-label').textContent=data.language==='python'?`Loading Python ${Math.round(data.progress*100)}%`:`Loading compiler ${Math.round(data.progress*100)}%`;
       const pending=wasmPending.get(data.id);
@@ -73,7 +86,7 @@ function waitForRuntime(language='c'){
 function runInBrowserWasm(source, stdin, endOfInput = false, language = 'c') {
   const id=++wasmSequence;
   return new Promise(resolve=>{
-    const pending={resolve,timer:setTimeout(()=>failWasmRun(id,'The compiler took too long to load. Check your connection and try again.'),wasmReady?12000:120000)};
+    const pending={resolve,timer:setTimeout(()=>failWasmRun(id,'The compiler is taking too long to respond. Check your connection and try again.'),60000)};
     wasmPending.set(id,pending);
     try { getWasmWorker().postMessage({type:'run',id,source,stdin,endOfInput,language}); }
     catch(error) { failWasmRun(id,error.message || 'Could not start the compiler worker.'); }
@@ -300,6 +313,7 @@ async function generateProgram(){
       if(!generated)throw new Error('Gemini returned no code. Try describing the task in a different way.');
     }else generated=localProgramFromQuestion(question,language);
     if(!generated)throw new Error('Connect Gemini to make programs from any question. For now, try hello world, even or odd, adding numbers, factorial, or sum to n.');
+    generated=formatGeneratedCode(generated,language);
     codeEl.value=generated;refreshEditor();codeEl.focus();note.textContent=apiBase?'Code is ready. Review it, then run it.':'Code is ready. Review it, then run it.';toast('Your program is ready.');
   }catch(error){note.textContent=apiBase?'Could not make the program. Check your connection or try again.':'Try an example below, or connect Gemini for any question.';toast(error.message||'Could not make the program.');}
   finally{button.disabled=false;button.textContent='Make my program';}

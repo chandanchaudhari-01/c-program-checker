@@ -29,7 +29,7 @@ app.post('/api/generate',async(req,res)=>{
     const upstream=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
       method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},signal:controller.signal,
       body:JSON.stringify({
-        system_instruction:{parts:[{text:'You are a patient programming teacher. Write the simplest correct beginner-level program that solves the student task. Use only the selected programming language. Prefer clear variable names, basic constructs, and brief helpful comments. Do not add an explanation, markdown fences, or unrelated text; return only complete source code. Avoid unsafe operations and external network access.'}]},
+        system_instruction:{parts:[{text:'You are a patient programming teacher. Write the simplest correct beginner-level program that solves the student task. Use only the selected programming language. Prefer clear variable names, basic constructs, and brief helpful comments. Format the source professionally across multiple lines: put each declaration and statement on its own line, use four spaces to indent inside braces, and leave a blank line after imports or include directives. Never compress a program into one or two long lines. Do not add an explanation, markdown fences, or unrelated text; return only complete source code. Avoid unsafe operations and external network access.'}]},
         contents:[{role:'user',parts:[{text:`Selected language: ${language}\nStudent’s task: ${question.trim()}`}]}],
         generationConfig:{temperature:0.2,maxOutputTokens:4096,responseMimeType:'text/plain'}
       })
