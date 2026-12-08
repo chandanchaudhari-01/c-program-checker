@@ -137,42 +137,20 @@ function wrapCanvasText(ctx, text, maxWidth) {
 }
 function downloadConsoleJpg() {
   if (!latestConsole) return;
-  const width = 1280, scale = 2, margin = 38, barHeight = 58, pad = 30, lineHeight = 27;
-  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
-  const outerWidth = width - margin * 2, textWidth = outerWidth - pad * 2;
-  ctx.font = '18px Consolas, "Courier New", monospace';
-  const inputText = latestConsole.stdin ? wrapCanvasText(ctx, latestConsole.stdin, textWidth - 110) : [];
-  const outputLines = wrapCanvasText(ctx, latestConsole.stdout || '(program produced no text output)', textWidth);
-  const stderrLines = latestConsole.stderr ? wrapCanvasText(ctx, latestConsole.stderr, textWidth) : [];
-  const lines = [...outputLines.map(x => ({text:x, color:'#f3f5f7'})), ...stderrLines.map(x => ({text:x, color:'#ffc6be'}))].slice(0, 330);
-  const inputHeight = inputText.length ? 32 + inputText.length * lineHeight + 16 : 0;
-  const header = 40 + barHeight + pad * 2;
-  const footer = 56;
-  const height = Math.max(460, margin * 2 + header + inputHeight + Math.max(lines.length, 1) * lineHeight + footer);
-  canvas.width = width * scale; canvas.height = height * scale;
-  ctx.scale(scale, scale);
-  ctx.fillStyle = '#e7ebef'; ctx.fillRect(0,0,width,height);
-  ctx.fillStyle = '#193b70'; ctx.fillRect(margin,margin,outerWidth,barHeight);
-  ctx.fillStyle = '#fff'; ctx.font = '600 17px "Segoe UI", Arial, sans-serif'; ctx.fillText('C Program Checker — Console Output (Dev-C++ style)', margin + 20, margin + 36);
-  ['–','□','×'].forEach((g,i) => { ctx.fillStyle = i === 2 ? '#d9534f' : '#28508a'; ctx.fillRect(width - margin - 138 + i*46, margin, 46, barHeight); ctx.fillStyle='#fff'; ctx.font='18px Arial'; ctx.textAlign='center'; ctx.fillText(g, width - margin - 115 + i*46, margin + 36); });
-  ctx.textAlign = 'left';
-  const bodyY = margin + barHeight, bodyH = height - bodyY - margin - footer;
-  ctx.fillStyle = '#090b0d'; ctx.fillRect(margin,bodyY,outerWidth,bodyH);
-  let y = bodyY + pad + 20;
-  if (inputText.length) {
-    ctx.fillStyle = '#9ba9b7'; ctx.font = 'bold 13px Consolas, monospace'; ctx.fillText('INPUT SENT TO PROGRAM', margin + pad, y); y += 24;
-    ctx.font = '18px Consolas, "Courier New", monospace';
-    for (const line of inputText.slice(0, 100)) { ctx.fillStyle='#d5d9df'; ctx.fillText(line, margin + pad, y); y += lineHeight; }
-    y += 10;
-  }
-  ctx.font = '18px Consolas, "Courier New", monospace';
-  const maxOutputLines = Math.max(0, Math.floor((bodyY + bodyH - y - 16) / lineHeight));
-  const shown = lines.slice(0,maxOutputLines);
-  for (const line of shown) { ctx.fillStyle=line.color; ctx.fillText(line.text,margin+pad,y); y+=lineHeight; }
-  if (shown.length < lines.length) { ctx.fillStyle='#aab3bd'; ctx.fillText('… output shortened to fit this JPG',margin+pad,y); }
-  ctx.fillStyle = '#f3f5f7'; ctx.fillRect(margin, height-margin-footer, outerWidth, footer);
-  ctx.fillStyle = '#333b44'; ctx.font = '13px "Segoe UI", Arial, sans-serif';
-  ctx.fillText(`Process returned ${latestConsole.exitCode ?? 0}  ·  ${latestConsole.elapsed}s  ·  Browser C compiler`, margin + 16, height-margin-22);
+  const width=1184,scale=2,margin=4,titleHeight=32,padX=14,padY=12,lineHeight=27;
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d'),innerWidth=width-margin*2,textWidth=innerWidth-padX*2;
+  ctx.font='16px Consolas, "Courier New", monospace';
+  const lines=wrapCanvasText(ctx,latestConsole.stdout||'(program produced no text output)',textWidth).slice(0,330);
+  const height=Math.max(276,margin*2+titleHeight+padY*2+lines.length*lineHeight+8);
+  canvas.width=width*scale;canvas.height=height*scale;ctx.scale(scale,scale);
+  ctx.fillStyle='#c7c7c7';ctx.fillRect(0,0,width,height);ctx.strokeStyle='#707070';ctx.strokeRect(.5,.5,width-1,height-1);
+  ctx.fillStyle='#e8e8e8';ctx.fillRect(margin,margin,innerWidth,titleHeight);
+  ctx.fillStyle='#111';ctx.font='16px Consolas, "Courier New", monospace';ctx.textAlign='left';
+  ctx.fillText(latestConsole.windowTitle||'C:\\Users\\Student\\Documents\\main.exe',margin+9,margin+22);
+  ['−','□','×'].forEach((g,i)=>{const x=width-margin-84+i*28;ctx.fillStyle=i===2?'#e81123':'#e8e8e8';ctx.fillRect(x,margin,28,titleHeight);ctx.fillStyle=i===2?'#fff':'#222';ctx.font='14px Arial';ctx.textAlign='center';ctx.fillText(g,x+14,margin+21);});
+  const bodyY=margin+titleHeight,bodyHeight=height-bodyY-margin;ctx.fillStyle='#1e1e1e';ctx.fillRect(margin,bodyY,innerWidth,bodyHeight);
+  ctx.font='16px Consolas, "Courier New", monospace';ctx.textAlign='left';ctx.fillStyle='#c7c7c7';
+  let y=bodyY+padY+18;for(const line of lines){ctx.fillText(line,margin+padX,y);y+=lineHeight;}
   const link = document.createElement('a'); link.download = 'c-program-output.jpg'; link.href = canvas.toDataURL('image/jpeg',0.94); link.click();
 }
 function explain(source, diagnostic) {
@@ -211,18 +189,26 @@ async function compileRun() {
   compileInProgress = true;
   latestConsole = null; document.querySelector('#download-jpg').disabled = true;
   document.querySelector('#run').disabled = true;
-  const start = performance.now(); diagEl.hidden = true;
+  let start = 0; diagEl.hidden = true; statusEl.classList.remove('error','finished');
   document.querySelector('#mode-label').textContent = 'Browser WASM';
   document.querySelector('#elapsed').textContent = 'Running…';
-  statusEl.classList.remove('error'); statusEl.firstElementChild.lastChild.textContent = ' COMPILING';
-  setOutput('Compiling your program…');
+  document.querySelector('#console-title').textContent='C:\\Users\\Student\\Documents\\main.exe';
+  statusEl.firstElementChild.lastChild.textContent = ' WAITING FOR STUDENT NAME';
+  setOutput('Student name: ');
   try {
-    let inputHistory='', previousRunOutput='', transcript='', endOfInput=false;
+    const nameAnswer=await requestConsoleInput();
+    const studentName=nameAnswer.line.replace(/[\r\n\t]/g,' ').trim().slice(0,80)||'Student';
+    const safeName=studentName.replace(/[^a-zA-Z0-9._ -]/g,'').trim().replace(/\s+/g,'_').slice(0,32)||'Student';
+    const windowTitle=`C:\\Users\\${safeName}\\Documents\\main.exe`;
+    document.querySelector('#console-title').textContent=windowTitle;
+    let inputHistory='', previousRunOutput='', transcript=`Student name: ${studentName}\n`, endOfInput=false;
+    start=performance.now();statusEl.firstElementChild.lastChild.textContent=' COMPILING';
+    setProgramOutput(transcript+'Compiling your program…\n');
     while(true){
       const result=await compileLocally(source,inputHistory,endOfInput);
       if(!result.ok){
         statusEl.classList.add('error');statusEl.firstElementChild.lastChild.textContent=' COMPILATION ERROR';
-        document.querySelector('#elapsed').textContent=`${((performance.now()-start)/1000).toFixed(2)}s`;
+        document.querySelector('#elapsed').textContent=`${((performance.now()-start)/1000).toFixed(3)}s`;
         setOutput(result.error||'Compilation failed.','error');explain(source,result.diagnostic||result.error);return;
       }
       const current=result.output||result.stdout||'';
@@ -234,10 +220,14 @@ async function compileRun() {
         if(answer.eof){endOfInput=true;}else{inputHistory+=answer.line+'\n';transcript+=answer.line+'\n';setProgramOutput(transcript);}
         continue;
       }
-      const elapsed=((performance.now()-start)/1000).toFixed(2);
+      const elapsed=((performance.now()-start)/1000).toFixed(3);
+      const returnCode=result.exitCode??0;
+      transcript+=`\n--------------------------------\nProcess exited after ${elapsed} seconds with return value ${returnCode}\nPress any key to continue . . .`;
+      setProgramOutput(transcript);
       document.querySelector('#elapsed').textContent=`${elapsed}s`;
-      statusEl.firstElementChild.lastChild.textContent=` PROCESS RETURNED ${result.exitCode??0} (0x${(result.exitCode??0).toString(16).toUpperCase()})`;
-      latestConsole={stdin:'',stdout:transcript,stderr:'',exitCode:result.exitCode??0,elapsed};
+      statusEl.firstElementChild.lastChild.textContent=` PROCESS EXITED WITH RETURN VALUE ${returnCode}`;
+      statusEl.classList.add('finished');
+      latestConsole={windowTitle,stdin:'',stdout:transcript,stderr:'',exitCode:returnCode,elapsed};
       document.querySelector('#download-jpg').disabled=false;break;
     }
   } catch (error) {
@@ -332,6 +322,6 @@ document.querySelector('#upload').addEventListener('click', () => document.query
 document.querySelector('#file-input').addEventListener('change', e => { if(e.target.files[0]) recognizeFile(e.target.files[0]); e.target.value=''; });
 document.querySelector('#copy-code').addEventListener('click', async () => { try { await navigator.clipboard.writeText(codeEl.value);toast('Code copied.'); } catch { toast('Copy is unavailable in this browser.'); } });
 document.querySelector('#reset-code').addEventListener('click', () => { codeEl.value=STARTER;refreshEditor();toast('Starter program restored.'); });
-document.querySelector('#clear-output').addEventListener('click', () => { outEl.replaceChildren();terminalRow.hidden=true;diagEl.hidden=true;latestConsole=null;document.querySelector('#download-jpg').disabled=true;document.querySelector('#elapsed').textContent='—';statusEl.classList.remove('error');statusEl.firstElementChild.lastChild.textContent=' READY'; });
+document.querySelector('#clear-output').addEventListener('click', () => { outEl.replaceChildren();terminalRow.hidden=true;diagEl.hidden=true;latestConsole=null;document.querySelector('#console-title').textContent='C:\\Users\\Student\\Documents\\main.exe';document.querySelector('#download-jpg').disabled=true;document.querySelector('#elapsed').textContent='—';statusEl.classList.remove('error','finished');statusEl.firstElementChild.lastChild.textContent=' READY'; });
 document.querySelector('#download-jpg').addEventListener('click',downloadConsoleJpg);
 document.querySelector('#close-diagnostics').addEventListener('click', () => {diagEl.hidden=true;});
