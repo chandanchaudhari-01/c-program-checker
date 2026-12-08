@@ -15,6 +15,36 @@ app.use((req,res,next)=>{
 });
 app.use('/api', rateLimit({windowMs:60_000,limit:Number(process.env.RATE_LIMIT_PER_MINUTE)||12,standardHeaders:true,legacyHeaders:false}));
 app.get('/health',(_,res)=>res.json({ok:true,service:'c-program-checker-api'}));
+app.post('/api/generate',async(req,res)=>{
+  const question=req.body?.question;
+  const language=req.body?.language;
+  const languages=new Set(['C','C++','Python','Java','PHP','JavaScript','TypeScript','Go','Rust','C#','Ruby']);
+  if(typeof question!=='string'||!question.trim())return res.status(400).json({error:'Write what the program should do.'});
+  if(question.length>4_000)return res.status(413).json({error:'Please keep the question under 4,000 characters.'});
+  if(typeof language!=='string'||!languages.has(language))return res.status(400).json({error:'Choose a language from the list.'});
+  if(!process.env.GEMINI_API_KEY)return res.status(503).json({error:'Gemini is not connected yet. Try one of the example tasks below.'});
+  const model=process.env.GEMINI_MODEL||'gemini-3.5-flash-lite';
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30_000);
+  try{
+    const upstream=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},signal:controller.signal,
+      body:JSON.stringify({
+        system_instruction:{parts:[{text:'You are a patient programming teacher. Write the simplest correct beginner-level program that solves the student task. Use only the selected programming language. Prefer clear variable names, basic constructs, and brief helpful comments. Do not add an explanation, markdown fences, or unrelated text; return only complete source code. Avoid unsafe operations and external network access.'}]},
+        contents:[{role:'user',parts:[{text:`Selected language: ${language}\nStudent’s task: ${question.trim()}`}]}],
+        generationConfig:{temperature:0.2,maxOutputTokens:4096,responseMimeType:'text/plain'}
+      })
+    });
+    const data=await upstream.json().catch(()=>({}));
+    if(!upstream.ok)return res.status(upstream.status===429?429:502).json({error:upstream.status===429?'Gemini is busy. Please wait a moment and try again.':'Gemini could not create the program. Please try again.'});
+    const code=(data.candidates?.[0]?.content?.parts||[]).map(part=>part.text||'').join('').trim().replace(/^```(?:[\w+#.-]+)?\s*/i,'').replace(/\s*```$/,'').trim();
+    if(!code)return res.status(502).json({error:'Gemini returned an empty answer. Please try a more detailed question.'});
+    if(Buffer.byteLength(code,'utf8')>30_000)return res.status(502).json({error:'The generated program was too long. Please ask for a smaller example.'});
+    res.setHeader('Cache-Control','no-store');
+    return res.json({ok:true,code});
+  }catch(error){
+    return res.status(error.name==='AbortError'?504:502).json({error:error.name==='AbortError'?'Gemini is taking too long. Please try again.':'Could not reach Gemini. Check the backend connection and try again.'});
+  }finally{clearTimeout(timer);}
+});
 app.post('/api/run',async(req,res)=>{
   const code=req.body?.code;
   if(typeof code!=='string'||!code.trim()) return res.status(400).json({error:'Provide C source code.'});

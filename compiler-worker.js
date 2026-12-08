@@ -31,17 +31,7 @@ async function runCppFamily(data,toolchain){
   }
 }
 async function runPython(data){
-  if(!pyodidePromise){
-    self.postMessage({type:'progress',id:data.id,language:'python',progress:.05});
-    pyodidePromise=(async()=>{
-      const pyodideUrl='https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
-      const {loadPyodide}=await import(/* @vite-ignore */ pyodideUrl);
-      const runtime=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/'});
-      self.postMessage({type:'progress',id:data.id,language:'python',progress:1});
-      return runtime;
-    })();
-  }
-  const pyodide=await pyodidePromise,output=[];
+  const pyodide=await ensurePython(data.id),output=[];
   pyodide.setStdout({raw:byte=>output.push(String.fromCharCode(byte))});
   pyodide.setStderr({raw:byte=>output.push(String.fromCharCode(byte))});
   const inputs=(data.stdin||'').split('\n');if(inputs.at(-1)==='')inputs.pop();
@@ -54,11 +44,25 @@ async function runPython(data){
     return {ok:false,ready:true,error:message,errors:[message],output:output.join(''),stdout:output.join(''),stderr:'',exitCode:1};
   }
 }
+function ensurePython(id=0){
+  if(!pyodidePromise){
+    self.postMessage({type:'progress',id,language:'python',progress:.05});
+    pyodidePromise=(async()=>{
+      const pyodideUrl='https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
+      const {loadPyodide}=await import(/* @vite-ignore */ pyodideUrl);
+      return loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/'});
+    })();
+  }
+  return pyodidePromise.then(runtime=>{self.postMessage({type:'progress',id,language:'python',progress:1});return runtime;});
+}
 self.onmessage=async({data})=>{
   if(!data)return;
+  if(data.type==='init-python'){
+    try{await ensurePython();self.postMessage({type:'ready',id:0,language:'python'});}catch(error){pyodidePromise=null;self.postMessage({type:'init-error',id:0,language:'python',error:String(error?.message||error)});}return;
+  }
   if(data.type==='init'){
     activeRequestId=0;activeLanguage='c';
-    try{await ensureToolchain();self.postMessage({type:'ready',id:0,language:'c'});}catch(error){toolchainPromise=null;self.postMessage({type:'init-error',id:0,error:String(error?.message||error)});}return;
+    try{await ensureToolchain();self.postMessage({type:'ready',id:0,language:'c'});}catch(error){toolchainPromise=null;self.postMessage({type:'init-error',id:0,language:'c',error:String(error?.message||error)});}return;
   }
   if(data.type!=='run'||busy)return;
   busy=true;activeRequestId=data.id;activeLanguage=data.language||'c';

@@ -1,5 +1,8 @@
 let wasmWorker;
+const apiBase=(document.querySelector('meta[name="c-checker-api"]')?.content||'').trim().replace(/\/$/,'');
 let wasmReady = false;
+let pythonReady = false;
+const runtimeWaiters = new Map();
 let wasmSequence = 0;
 const wasmPending = new Map();
 
@@ -8,17 +11,29 @@ function getWasmWorker() {
   wasmWorker = new Worker(new URL('./compiler-worker.js', import.meta.url), {type:'module'});
   wasmWorker.onmessage = ({data}) => {
     if(data.type==='progress'){
-      document.querySelector('#mode-label').textContent=`Preparing ${data.language==='python'?'Python':'C/C++'} ${Math.round(data.progress*100)}%`;
+      document.querySelector('#mode-label').textContent=data.language==='python'?`Loading Python ${Math.round(data.progress*100)}%`:`Loading compiler ${Math.round(data.progress*100)}%`;
       const pending=wasmPending.get(data.id);
       if(pending&&data.progress>=1){clearTimeout(pending.timer);pending.timer=setTimeout(()=>failWasmRun(data.id,'The program exceeded the 12 second run limit.'),12000);}
       return;
     }
-    if(data.type==='ready'){wasmReady=true;document.querySelector('#mode-label').textContent='Browser WASM ready';return;}
+    if(data.type==='ready'){
+      const runtime=data.language==='python'?'python':'c';
+      if(runtime==='python')pythonReady=true;else wasmReady=true;
+      document.querySelector('#mode-label').textContent='Ready';
+      runtimeWaiters.get(runtime)?.resolve();runtimeWaiters.delete(runtime);return;
+    }
+    if(data.type==='init-error'){
+      const runtime=data.language==='python'?'python':'c';
+      document.querySelector('#mode-label').textContent='Setup needed';
+      runtimeWaiters.get(runtime)?.reject(new Error(data.error||'Could not prepare the browser runtime.'));
+      runtimeWaiters.delete(runtime);return;
+    }
     const pending = wasmPending.get(data.id);
     if (!pending) return;
-    wasmReady = wasmReady || data.ready || data.ok;
+    if(data.language==='python')pythonReady=pythonReady||data.ready||data.ok;
+    else wasmReady=wasmReady||data.ready||data.ok;
     clearTimeout(pending.timer); wasmPending.delete(data.id);
-    document.querySelector('#mode-label').textContent = data.language==='python'?'Python WASM':'Browser WASM';
+    document.querySelector('#mode-label').textContent = 'Ready';
     if (!data.ok) {
       const diagnosticText = (data.errors || []).join('\n') || data.error || 'Compilation failed.';
       const match = diagnosticText.match(/main\.c:(\d+):(\d+):\s*(?:fatal )?error:\s*([^\n]+)/i);
@@ -28,15 +43,32 @@ function getWasmWorker() {
     }
   };
   wasmWorker.onerror = event => {
-    for (const [id, pending] of wasmPending) failWasmRun(id, event.message || 'The WASM compiler worker stopped unexpectedly.');
+    const message=event.message||'The program setup stopped unexpectedly. Please reload the page and try again.';
+    for(const waiter of runtimeWaiters.values())waiter.reject(new Error(message));
+    runtimeWaiters.clear();wasmReady=false;pythonReady=false;
+    for (const [id] of wasmPending) failWasmRun(id,message);
   };
   return wasmWorker;
 }
 function failWasmRun(id, message) {
   const pending=wasmPending.get(id); if(!pending)return;
-  clearTimeout(pending.timer);wasmPending.delete(id);wasmWorker?.terminate();wasmWorker=null;wasmReady=false;
+  clearTimeout(pending.timer);wasmPending.delete(id);wasmWorker?.terminate();wasmWorker=null;wasmReady=false;pythonReady=false;
   document.querySelector('#mode-label').textContent='Browser WASM';
   pending.resolve({ok:false,error:message,diagnostic:message});
+}
+function waitForRuntime(language='c'){
+  const runtime=language==='python'?'python':'c';
+  const ready=runtime==='python'?pythonReady:wasmReady;
+  if(ready)return Promise.resolve();
+  if(!runtimeWaiters.has(runtime)){
+    let resolve,reject;
+    const promise=new Promise((res,rej)=>{resolve=res;reject=rej;});
+    runtimeWaiters.set(runtime,{promise,resolve,reject});
+    try{getWasmWorker().postMessage({type:runtime==='python'?'init-python':'init'});}catch(error){runtimeWaiters.delete(runtime);reject(error);}
+  }
+  const promise=runtimeWaiters.get(runtime)?.promise;
+  if(!promise)return Promise.reject(new Error('Could not start the program runtime.'));
+  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Setup is taking longer than expected. Check your connection and try again.')),120000);promise.then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});});
 }
 function runInBrowserWasm(source, stdin, endOfInput = false, language = 'c') {
   const id=++wasmSequence;
@@ -112,6 +144,7 @@ let studentName = (()=>{try{return sessionStorage.getItem('clab-student-name')||
 const languageExt={c:'c',cpp:'cpp',python:'py',java:'java',php:'php',javascript:'js',typescript:'ts',go:'go',rust:'rs',csharp:'cs',ruby:'rb'};
 let activeLanguage='c';
 const codeByLanguage={c:STARTER};
+document.querySelector('#generate-note').textContent=apiBase?'Describe any program, then choose Make my program.':'Try a common example, or connect Gemini to make a program from any question.';
 
 function refreshEditor() {
   const lines = codeEl.value.split('\n').length;
@@ -255,13 +288,21 @@ function removeCodeFence(text){return String(text||'').trim().replace(/^```(?:[a
 async function generateProgram(){
   const question=questionEl.value.trim(),language=languageEl.value;
   if(!question){toast('Describe the program first.');questionEl.focus();return;}
-  const button=document.querySelector('#generate-program'),note=document.querySelector('#generate-note');button.disabled=true;button.textContent='Generating…';
+  const button=document.querySelector('#generate-program'),note=document.querySelector('#generate-note');button.disabled=true;button.textContent=apiBase?'Finding a simple solution…':'Making code…';
   try{
-    const generated=localProgramFromQuestion(question,language);
-    if(!generated)throw new Error('The offline generator handles hello-world, even/odd, adding two numbers, factorial, and sum-to-n questions. This description needs an approved AI generation service; your request was not sent anywhere.');
-    codeEl.value=generated;refreshEditor();codeEl.focus();note.textContent='Generated code is editable. Review it, then run it.';toast(`${language.toUpperCase()} program generated.`);
-  }catch(error){toast(error.message||'Could not generate code.');}
-  finally{button.disabled=false;button.textContent='✦ Generate program';}
+    let generated;
+    if(apiBase){
+      note.textContent='Sending only your question and language to Google Gemini. Your name and code are not sent.';
+      const response=await fetch(`${apiBase}/api/generate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,language:languageEl.options[languageEl.selectedIndex].text})});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(result.error||'Gemini could not make the program. Please try again.');
+      generated=String(result.code||'').trim();
+      if(!generated)throw new Error('Gemini returned no code. Try describing the task in a different way.');
+    }else generated=localProgramFromQuestion(question,language);
+    if(!generated)throw new Error('Connect Gemini to make programs from any question. For now, try hello world, even or odd, adding numbers, factorial, or sum to n.');
+    codeEl.value=generated;refreshEditor();codeEl.focus();note.textContent=apiBase?'Code is ready. Review it, then run it.':'Code is ready. Review it, then run it.';toast('Your program is ready.');
+  }catch(error){note.textContent=apiBase?'Could not make the program. Check your connection or try again.':'Try an example below, or connect Gemini for any question.';toast(error.message||'Could not make the program.');}
+  finally{button.disabled=false;button.textContent='Make my program';}
 }
 async function compileRun() {
   if (compileInProgress) return;
@@ -274,18 +315,23 @@ async function compileRun() {
   let start = 0; diagEl.hidden = true; statusEl.classList.remove('error','finished');
   const language=languageEl.value;
   const local=['c','cpp','python'].includes(language);
-  document.querySelector('#mode-label').textContent = local ? (language==='python'?'Python WASM':'Browser WASM') : 'Backend needed';
-  document.querySelector('#elapsed').textContent = 'Running…';
+  document.querySelector('#mode-label').textContent = local ? 'Ready' : 'Run not set up';
+  document.querySelector('#elapsed').textContent = '—';
   const safeName=learner.replace(/[^a-zA-Z0-9._ -]/g,'').trim().replace(/\s+/g,'_').slice(0,32)||'Student';
   const executableLanguages=['c','cpp','java','csharp','go','rust'];
   const windowTitle=`C:\\Users\\${safeName}\\Documents\\main.${executableLanguages.includes(language)?'exe':languageExt[language]||'exe'}`;
   document.querySelector('#console-title').textContent=windowTitle;
-  statusEl.firstElementChild.lastChild.textContent = ' COMPILING';
-  setOutput('Preparing your program…');
+  statusEl.firstElementChild.lastChild.textContent = ' GETTING READY';
+  const runtimeReady=language==='python'?pythonReady:wasmReady;
+  setOutput(runtimeReady?'Starting your program…':'First-time setup: getting the program runner ready. This may take a little while.');
   try {
-    if(!local)throw new Error(`${language.toUpperCase()} program execution needs a secure, language-enabled backend. This page does not send your source code to an unconfigured service.`);
-    let inputHistory='', previousRunOutput='', transcript='', endOfInput=false;
+    if(!local)throw new Error(`${languageEl.options[languageEl.selectedIndex].text} code can be made here, but running it needs a separate runner.`);
+    await waitForRuntime(language);
     start=performance.now();
+    document.querySelector('#elapsed').textContent='Running…';
+    statusEl.firstElementChild.lastChild.textContent = ' RUNNING';
+    setOutput('Running your program…');
+    let inputHistory='', previousRunOutput='', transcript='', endOfInput=false;
     while(true){
       const result=await compileLocally(source,inputHistory,endOfInput,language);
       if(!result.ok){
@@ -392,8 +438,10 @@ codeEl.value = STARTER; refreshEditor();
 languageEl.addEventListener('change',()=>{
   codeByLanguage[activeLanguage]=codeEl.value;activeLanguage=languageEl.value;
   codeEl.value=codeByLanguage[activeLanguage]??starterForLanguage(activeLanguage);
+  codeEl.setAttribute('aria-label',`${languageEl.options[languageEl.selectedIndex].text} code`);
   document.querySelector('#file-name').textContent=`main.${languageExt[activeLanguage]||'txt'}`;
-  document.querySelector('#generate-note').textContent=activeLanguage==='c'||activeLanguage==='cpp'||activeLanguage==='python'?'Common beginner tasks generate offline. C, C++ and Python run in this tab.':'Common beginner tasks generate offline; running this language needs a configured, approved runner.';
+  document.querySelector('#generate-note').textContent=apiBase?'Make a simple '+languageEl.options[languageEl.selectedIndex].text+' program from your question.':`Try a common task in ${languageEl.options[languageEl.selectedIndex].text}, or connect Gemini for any question.`;
+  if(activeLanguage==='python'&&!pythonReady){document.querySelector('#mode-label').textContent='Loading Python';try{getWasmWorker().postMessage({type:'init-python'});}catch{}}
   refreshEditor();
 });
 codeEl.addEventListener('input', refreshEditor);
@@ -411,4 +459,4 @@ document.querySelector('#download-jpg').addEventListener('click',downloadConsole
 document.querySelector('#close-diagnostics').addEventListener('click', () => {diagEl.hidden=true;});
 document.querySelector('#generate-program').disabled=false;
 const warmCompiler=()=>{try{getWasmWorker().postMessage({type:'init'});}catch{}};
-if('requestIdleCallback'in window)requestIdleCallback(warmCompiler,{timeout:2000});else setTimeout(warmCompiler,1500);
+if('requestIdleCallback'in window)requestIdleCallback(warmCompiler,{timeout:500});else setTimeout(warmCompiler,500);
