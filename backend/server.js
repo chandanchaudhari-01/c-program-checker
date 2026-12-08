@@ -19,11 +19,15 @@ app.post('/api/run',async(req,res)=>{
   const code=req.body?.code;
   if(typeof code!=='string'||!code.trim()) return res.status(400).json({error:'Provide C source code.'});
   if(Buffer.byteLength(code,'utf8')>50_000) return res.status(413).json({error:'Code is limited to 50 KB.'});
+  const stdin=req.body?.stdin ?? '';
+  if(typeof stdin!=='string'||Buffer.byteLength(stdin,'utf8')>4_000) return res.status(413).json({error:'Program input is limited to 4 KB.'});
   // Piston supplies an isolated execution container. Never compile student code with a shell on this API host.
   const endpoint=(process.env.PISTON_URL||'https://emkc.org/api/v2/piston/execute').replace(/\/$/,'');
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),10_000);
   try {
-    const upstream=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({language:'c',version:'10.2.0',files:[{name:'main.c',content:code}],stdin:'',compile_timeout:5000,run_timeout:3000,compile_memory_limit:128000000,run_memory_limit:128000000})});
+    const headers={'Content-Type':'application/json'};
+    if(process.env.PISTON_API_TOKEN) headers.Authorization=`Bearer ${process.env.PISTON_API_TOKEN}`;
+    const upstream=await fetch(endpoint,{method:'POST',headers,signal:controller.signal,body:JSON.stringify({language:'c',version:'10.2.0',files:[{name:'main.c',content:code}],stdin,compile_timeout:5000,run_timeout:3000,compile_memory_limit:128000000,run_memory_limit:128000000})});
     const data=await upstream.json().catch(()=>({}));
     if(!upstream.ok) return res.status(502).json({error:'The isolated compiler service is temporarily unavailable.'});
     const compile=data.compile, run=data.run;
