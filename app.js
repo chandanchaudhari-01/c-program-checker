@@ -1,3 +1,55 @@
+let wasmWorker;
+let wasmReady = false;
+let wasmSequence = 0;
+const wasmPending = new Map();
+
+function getWasmWorker() {
+  if (wasmWorker) return wasmWorker;
+  wasmWorker = new Worker(new URL('./compiler-worker.js', import.meta.url), {type:'module'});
+  wasmWorker.onmessage = ({data}) => {
+    const pending = wasmPending.get(data.id);
+    if (!pending) return;
+    if (data.type === 'progress') {
+      document.querySelector('#mode-label').textContent = `Loading compiler ${Math.round(data.progress * 100)}%`;
+      if (data.progress >= 1) {
+        clearTimeout(pending.timer);
+        pending.timer = setTimeout(() => failWasmRun(data.id, 'The program exceeded the 12 second run limit.'), 12000);
+      }
+      return;
+    }
+    wasmReady = wasmReady || data.ready || data.ok;
+    clearTimeout(pending.timer); wasmPending.delete(data.id);
+    document.querySelector('#mode-label').textContent = 'Browser WASM';
+    if (!data.ok) {
+      const diagnosticText = (data.errors || []).join('\n') || data.error || 'Compilation failed.';
+      const match = diagnosticText.match(/main\.c:(\d+):(\d+):\s*(?:fatal )?error:\s*([^\n]+)/i);
+      pending.resolve({ok:false,error:diagnosticText,diagnostic:match?{line:Number(match[1]),column:Number(match[2]),message:match[3]}:diagnosticText});
+    } else {
+      pending.resolve({ok:true,stdout:data.output || data.stdout || '',stderr:data.stderr || '',exitCode:data.exitCode ?? 0});
+    }
+  };
+  wasmWorker.onerror = event => {
+    for (const [id, pending] of wasmPending) failWasmRun(id, event.message || 'The WASM compiler worker stopped unexpectedly.');
+  };
+  return wasmWorker;
+}
+function failWasmRun(id, message) {
+  const pending=wasmPending.get(id); if(!pending)return;
+  clearTimeout(pending.timer);wasmPending.delete(id);wasmWorker?.terminate();wasmWorker=null;wasmReady=false;
+  document.querySelector('#mode-label').textContent='Browser WASM';
+  pending.resolve({ok:false,error:message,diagnostic:message});
+}
+function runInBrowserWasm(source, stdin) {
+  const id=++wasmSequence;
+  return new Promise(resolve=>{
+    const pending={resolve,timer:setTimeout(()=>failWasmRun(id,'The compiler took too long to load. Check your connection and try again.'),wasmReady?12000:120000)};
+    wasmPending.set(id,pending);
+    try { getWasmWorker().postMessage({type:'run',id,source,stdin}); }
+    catch(error) { failWasmRun(id,error.message || 'Could not start the compiler worker.'); }
+  });
+}
+window.CLabCompiler = {run:runInBrowserWasm};
+
 const STARTER = `#include <stdio.h>
 
 int main(void) {
@@ -29,6 +81,7 @@ const diagEl = document.querySelector('#diagnostics');
 const statusEl = document.querySelector('#console-status');
 const backendURL = (document.querySelector('meta[name="c-checker-api"]')?.content || '').trim();
 let toastTimer;
+let compileInProgress = false;
 
 function refreshEditor() {
   const lines = codeEl.value.split('\n').length;
@@ -72,23 +125,25 @@ function ruleExplanation(source, diagnostic) {
 function escapeHTML(value) { return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function staticSafetyProblem(source) {
   if (source.length > 50000) return 'This editor accepts up to 50,000 characters at a time.';
-  if (/\b(fork|exec[lvpe]?|system|popen|socket|connect|bind|listen)\s*\(/.test(source)) return 'This sample uses process or network access, which the browser compiler blocks.';
   return null;
 }
 async function compileRun() {
+  if (compileInProgress) return;
   const source = codeEl.value;
   if (!source.trim()) { setOutput('Type a C program first.'); return; }
+  compileInProgress = true;
+  document.querySelector('#run').disabled = true;
   const start = performance.now(); diagEl.hidden = true;
-document.querySelector('#mode-label').textContent = backendURL ? 'Secure backend' : (window.CLabCompiler?.run ? 'Browser compiler' : 'Compiler not configured');
+  document.querySelector('#mode-label').textContent = backendURL ? 'Secure backend' : 'Browser WASM';
   document.querySelector('#elapsed').textContent = 'Running…';
   statusEl.classList.remove('error'); statusEl.firstElementChild.lastChild.textContent = ' COMPILING';
   setOutput('Compiling your program…');
   try {
     let result;
     if (backendURL) {
-      result = await compileRemote(source);
+      result = await compileRemote(source, document.querySelector('#stdin').value);
     } else {
-      result = await compileLocally(source);
+      result = await compileLocally(source, document.querySelector('#stdin').value);
     }
     const elapsed = ((performance.now() - start) / 1000).toFixed(2);
     document.querySelector('#elapsed').textContent = `${elapsed}s`;
@@ -102,21 +157,22 @@ document.querySelector('#mode-label').textContent = backendURL ? 'Secure backend
   } catch (error) {
     document.querySelector('#elapsed').textContent = '—'; statusEl.classList.add('error'); statusEl.firstElementChild.lastChild.textContent = ' COMPILER UNAVAILABLE';
     setOutput(error.message || 'The compiler could not be reached.', 'error'); explain(source, error.message);
+  } finally {
+    compileInProgress = false;
+    document.querySelector('#run').disabled = false;
   }
 }
-async function compileRemote(source) {
-  const response = await fetch(`${backendURL.replace(/\/$/, '')}/api/run`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:source}),signal:AbortSignal.timeout(12000)});
+async function compileRemote(source, stdin = '') {
+  const response = await fetch(`${backendURL.replace(/\/$/, '')}/api/run`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:source,stdin}),signal:AbortSignal.timeout(12000)});
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Backend returned HTTP ${response.status}.`);
   return data;
 }
-async function compileLocally(source) {
+async function compileLocally(source, stdin = '') {
   const blocked = staticSafetyProblem(source);
   if (blocked) return {ok:false,error:blocked,diagnostic:blocked};
-  // Optional client-side compiler: configure a self-hosted, isolated compiler worker at assets/compiler.js.
-  // The bundled fallback intentionally refuses to pretend that regex checks are real compilation.
-  if (window.CLabCompiler?.run) return window.CLabCompiler.run(source);
-  const error = 'The in-browser compiler module is not installed yet. Add the isolated WASM compiler described in README.md, or configure the secure backend URL.';
+  if (window.CLabCompiler?.run) return window.CLabCompiler.run(source, stdin);
+  const error = 'The browser compiler could not be started. Reload the page and try again.';
   return {ok:false,error,diagnostic:error};
 }
 async function recognizeFile(file) {

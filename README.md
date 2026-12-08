@@ -4,7 +4,7 @@ A responsive, beginner-friendly C programming lab. The static frontend is design
 
 ## Important: compiler mode
 
-GitHub Pages only serves static files; it cannot run a C compiler. The frontend is honest about this: without a configured compiler it will not claim that a program was actually compiled. For real execution, deploy the optional API below and configure its URL in the page. The API forwards source to Piston's isolated execution service; it does not invoke a shell or compile untrusted programs on its own host. For a fully offline browser compiler, add a reviewed WASM compiler adapter implementing `window.CLabCompiler.run(source)` (documented in `app.js`); no compiler binary is bundled in this starter.
+The app includes Clang compiled to WebAssembly. Compilation and program execution happen in a dedicated Web Worker inside the browser; student source is not uploaded to a compiler service. The first run downloads roughly 28 MB of pinned, self-hosted compiler assets and may take a little longer. Later runs reuse the loaded compiler. The compiler has a run time limit, runs WASI WebAssembly, and supports standard C libraries, compiler diagnostics, and program input.
 
 ## Features
 
@@ -12,7 +12,7 @@ GitHub Pages only serves static files; it cannot run a C compiler. The frontend 
 - Starter code, sample programs, copy/reset, keyboard shortcut (Ctrl/⌘ + Enter), and line/character counts.
 - Image OCR with Tesseract.js and PDF page rendering with PDF.js. Recognition is local in the browser; extracted code stays editable and is never run automatically.
 - Compiler diagnostic display with beginner-friendly rule explanations. Raw compiler output remains visible.
-- Optional backend with input size limits, request rate limiting, origin allowlist, timeouts, security headers, and external sandboxed execution.
+- Optional institution-controlled backend with input size limits, request rate limiting, origin allowlist, timeouts, security headers, and isolated Piston execution.
 - GitHub Pages deployment through Actions; no frontend secret is needed.
 
 ## Local preview
@@ -29,7 +29,7 @@ Then visit `http://localhost:8000`. OCR libraries and fonts load from public CDN
 
 1. Create a GitHub repository named `c-program-checker` and push the contents of this folder to its `main` branch.
 2. In the repository, open **Settings → Pages** and select **GitHub Actions** as the build and deployment source.
-3. The included workflow publishes the site on every push to `main`. The URL will be shown in the workflow deployment summary.
+3. The included workflow installs the pinned dependencies, copies the WASM toolchain assets into the build, and publishes the site on every push to `main`.
 
 No build step or GitHub token is required by the frontend. To use a custom domain, configure it in Pages and add the appropriate DNS records.
 
@@ -43,22 +43,18 @@ npm ci
 ALLOWED_ORIGINS=https://YOUR-USER.github.io npm start
 ```
 
-For a project Pages URL, allowlist its exact origin, such as `https://YOUR-USER.github.io`. Set `PORT` if required by your host, `RATE_LIMIT_PER_MINUTE` to tune the per-IP limit (default 12), and optionally `PISTON_URL` to a trusted compatible Piston endpoint. The default endpoint is public and has its own availability and usage policies; for a production classroom, use an institution-controlled isolated service and review its privacy/retention terms.
+For a project Pages URL, allowlist its exact origin, such as `https://YOUR-USER.github.io`. Set `PORT` if required by your host, `RATE_LIMIT_PER_MINUTE` to tune the per-IP limit (default 12), and `PISTON_URL` to a trusted Piston endpoint. Piston's public API requires authorization; use a self-hosted Piston instance or set `PISTON_API_TOKEN` in the backend host's secret environment settings. Never put that token in the static site. For a production classroom, review the runner's privacy and retention terms.
 
 Configure the deployed API URL without embedding any credential in the static site. In `app.js`, replace the `backendURL` initializer with your public API base URL, or add `<meta name="c-checker-api" content="https://YOUR-API.example.com">` in `index.html`. The API URL is public configuration, not a secret. Never put an API key in frontend files or Pages settings. If your backend needs a private provider credential, store it only in the backend host's secret environment settings.
 
-The browser sends only the submitted source to the configured API when Run is pressed. It sends no image/PDF to the backend. The service currently uses empty standard input, so programs that require interactive input will need stdin controls added to the interface.
+When a secure backend URL is configured, backend mode takes priority and sends the submitted C source plus the optional program input to that service when Run is pressed. It sends no image/PDF to the backend. Otherwise all compilation and execution stay in the local WASM worker.
 
 ### Backend limits and safety notes
 
-- Source is limited to 50 KB and backend request rate is limited per IP.
+- Source is limited to 50 KB, stdin to 4 KB, and backend request rate is limited per IP.
 - CORS only returns an allow-origin header for configured origins. CORS is a browser policy, not user authentication; public endpoints can still receive non-browser requests. Add an auth mechanism or classroom gateway before exposing a high-volume service.
 - The API applies a 10-second upstream deadline and asks the isolated executor for compile/run time and memory limits. Never replace the isolated executor with a local shell compiler unless you also deploy a hardened per-job sandbox.
 - Do not use this for secrets or sensitive student submissions. Configure provider and host retention controls appropriate to your institution.
-
-## Add a browser WASM compiler
-
-For offline compilation, bundle a maintained C/C++ WebAssembly toolchain as a dedicated Web Worker. It should expose `window.CLabCompiler.run(source)` and return `{ok:true, stdout, stderr, exitCode}` or `{ok:false, error, diagnostic}`. Keep compilation and execution isolated in the worker, cap memory and runtime, disable network/process APIs, and pin/review the toolchain release. Do not load arbitrary compiler scripts supplied by end users. The UI will select this adapter when `window.CLabCompiler.run` exists and no backend URL is configured.
 
 ## OCR notes
 
@@ -68,11 +64,14 @@ The app recognizes English text in up to eight PDF pages and supports images up 
 
 ```sh
 node --check app.js
+node --check compiler-worker.js
 node --check backend/server.js
+npm ci
+npm run build
 cd backend && npm install && npm start
 ```
 
-Open `/health` to confirm the API process is available. A real compile request also requires the configured Piston-compatible service to be reachable.
+The built site is written to `dist/`. Open `/health` to confirm the optional API process is available.
 
 ## License
 

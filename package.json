@@ -1,0 +1,18 @@
+{
+  "name": "c-program-checker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "copy:compiler": "clang-wasm-copy-assets public/clang",
+    "build": "npm run copy:compiler && vite build",
+    "test": "node tests/wasm-smoke.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@live-codes/clang-wasm": "0.3.0"
+  },
+  "devDependencies": {
+    "vite": "6.4.6"
+  }
+}
